@@ -90,6 +90,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
 
     init {
+        viewModelScope.launch(Dispatchers.IO) {
+            settingsRepository.migrateLegacyPasswordIfNeeded()
+        }
         refreshLocalBooks()
         refreshDownloadedRecords()
     }

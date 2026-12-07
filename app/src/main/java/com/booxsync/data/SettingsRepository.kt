@@ -43,12 +43,17 @@ data class SyncSettings(
         get() = serverUrl.isNotBlank()
 }
 
-class SettingsRepository(private val context: Context) {
+class SettingsRepository(
+    private val context: Context,
+    private val credentialCipher: CredentialCipher = CredentialCipher()
+) {
 
     private object Keys {
         val SERVER_URL = stringPreferencesKey("server_url")
         val USERNAME = stringPreferencesKey("username")
-        val PASSWORD = stringPreferencesKey("password")
+        // Legacy plaintext key; migrated automatically and removed on save
+        val LEGACY_PASSWORD = stringPreferencesKey("password")
+        val PASSWORD_ENCRYPTED = stringPreferencesKey("password_encrypted")
         val LIBRARY_ID = stringPreferencesKey("library_id")
         val PROGRESS_COLUMN = stringPreferencesKey("progress_column")
         val PROGRESS_COLUMN_DATATYPE = stringPreferencesKey("progress_column_datatype")
@@ -71,10 +76,15 @@ class SettingsRepository(private val context: Context) {
     }
 
     val settingsFlow: Flow<SyncSettings> = context.dataStore.data.map { prefs ->
+        val encryptedPassword = prefs[Keys.PASSWORD_ENCRYPTED]
+        val resolvedPassword = when {
+            !encryptedPassword.isNullOrEmpty() -> credentialCipher.decrypt(encryptedPassword)
+            else -> prefs[Keys.LEGACY_PASSWORD] ?: ""
+        }
         SyncSettings(
             serverUrl = prefs[Keys.SERVER_URL] ?: "",
             username = prefs[Keys.USERNAME] ?: "",
-            password = prefs[Keys.PASSWORD] ?: "",
+            password = resolvedPassword,
             libraryId = prefs[Keys.LIBRARY_ID] ?: "",
             progressColumn = prefs[Keys.PROGRESS_COLUMN] ?: "#progress",
             progressColumnDatatype = prefs[Keys.PROGRESS_COLUMN_DATATYPE] ?: "int",
@@ -97,6 +107,18 @@ class SettingsRepository(private val context: Context) {
         )
     }
 
+    suspend fun migrateLegacyPasswordIfNeeded() {
+        context.dataStore.edit { prefs ->
+            val legacy = prefs[Keys.LEGACY_PASSWORD]
+            if (!legacy.isNullOrEmpty() && prefs[Keys.PASSWORD_ENCRYPTED].isNullOrEmpty()) {
+                prefs[Keys.PASSWORD_ENCRYPTED] = credentialCipher.encrypt(legacy)
+            }
+            if (prefs.contains(Keys.LEGACY_PASSWORD)) {
+                prefs.remove(Keys.LEGACY_PASSWORD)
+            }
+        }
+    }
+
     suspend fun getSettings(): SyncSettings = settingsFlow.first()
 
     suspend fun updateSettings(transform: (SyncSettings) -> SyncSettings) {
@@ -105,7 +127,8 @@ class SettingsRepository(private val context: Context) {
         context.dataStore.edit { prefs ->
             prefs[Keys.SERVER_URL] = updated.serverUrl.trim()
             prefs[Keys.USERNAME] = updated.username.trim()
-            prefs[Keys.PASSWORD] = updated.password
+            prefs[Keys.PASSWORD_ENCRYPTED] = credentialCipher.encrypt(updated.password)
+            prefs.remove(Keys.LEGACY_PASSWORD)
             prefs[Keys.LIBRARY_ID] = updated.libraryId.trim()
             prefs[Keys.PROGRESS_COLUMN] = normalizeColumnName(updated.progressColumn)
             prefs[Keys.PROGRESS_COLUMN_DATATYPE] = updated.progressColumnDatatype.ifBlank { "int" }
