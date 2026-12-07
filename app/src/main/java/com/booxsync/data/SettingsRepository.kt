@@ -42,6 +42,31 @@ data class SyncSettings(
 ) {
     val isServerConfigured: Boolean
         get() = serverUrl.isNotBlank()
+
+    fun normalizedForComparison(): SyncSettings = copy(
+        serverUrl = serverUrl.trim(),
+        username = username.trim(),
+        libraryId = libraryId.trim(),
+        progressColumn = SettingsRepository.normalizeColumnName(progressColumn),
+        progressColumnDatatype = progressColumnDatatype.ifBlank { "int" },
+        readColumn = SettingsRepository.normalizeColumnName(readColumn),
+        readColumnDatatype = readColumnDatatype.ifBlank { "bool" },
+        statusColumn = SettingsRepository.normalizeColumnName(statusColumn),
+        statusColumnDatatype = statusColumnDatatype.ifBlank { "text" },
+        lastReadColumn = SettingsRepository.normalizeColumnName(lastReadColumn),
+        finishedThresholdPercent = finishedThresholdPercent.coerceIn(50, 100),
+        backgroundSyncIntervalHours = backgroundSyncIntervalHours.coerceIn(1L, 168L),
+        downloadFolder = downloadFolder.trim().trim('/').ifBlank { "Books/Calibre" },
+        preferredFormat = preferredFormat.trim().uppercase().ifBlank { "EPUB" },
+        // Exclude metadata managed independently of the Settings Save button
+        trustedCertSha256 = "",
+        metadataCalibreUri = "",
+        lastSyncTimestampMillis = 0L,
+        lastSyncSummary = ""
+    )
+
+    fun hasEditableChangesComparedTo(saved: SyncSettings): Boolean =
+        normalizedForComparison() != saved.normalizedForComparison()
 }
 
 class SettingsRepository(

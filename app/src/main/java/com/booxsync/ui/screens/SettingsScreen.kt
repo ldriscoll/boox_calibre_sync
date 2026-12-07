@@ -71,7 +71,8 @@ fun SettingsScreen(
     onClearTrustedCertificate: () -> Unit,
     onPickMetadataCalibre: (Uri) -> Unit,
     onClearMetadataCalibre: () -> Unit,
-    onDismissBanner: () -> Unit
+    onDismissBanner: () -> Unit,
+    onUnsavedDraftChanged: (SyncSettings?) -> Unit
 ) {
     val context = LocalContext.current
 
@@ -137,6 +138,13 @@ fun SettingsScreen(
         preferredFormat = preferredFormat,
         showCoversInLibrary = showCovers
     )
+
+    val draft = currentDraft()
+    val hasUnsavedChanges = draft.hasEditableChangesComparedTo(settings)
+
+    LaunchedEffect(draft, settings) {
+        onUnsavedDraftChanged(if (hasUnsavedChanges) draft else null)
+    }
 
     LaunchedEffect(uiState.discoveredLibraries) {
         if (libraryId.isBlank() && uiState.discoveredLibraries.isNotEmpty()) {
@@ -489,14 +497,27 @@ fun SettingsScreen(
             }
         }
 
+        if (hasUnsavedChanges) {
+            Text(
+                text = "You have unsaved changes — tap Save Settings below to apply them.",
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = EInkColors.WarningAmber
+            )
+        }
+
         Button(
-            onClick = { onSave(currentDraft()) },
+            onClick = { onSave(draft) },
             colors = eInkPrimaryButtonColors(),
             modifier = Modifier
                 .fillMaxWidth()
                 .height(52.dp)
         ) {
-            Text("Save Settings", color = Color.White, fontWeight = FontWeight.Bold)
+            Text(
+                text = if (hasUnsavedChanges) "Save Settings *" else "Save Settings",
+                color = Color.White,
+                fontWeight = FontWeight.Bold
+            )
         }
 
         Spacer(modifier = Modifier.height(16.dp))
