@@ -2,15 +2,23 @@ package com.booxsync.ui
 
 import android.app.Application
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.booxsync.data.SettingsRepository
 import com.booxsync.data.SyncSettings
+import com.booxsync.data.calibre.BookDownloader
+import com.booxsync.data.calibre.CalibreApiClient
+import com.booxsync.data.calibre.DownloadedBooksStore
 import com.booxsync.data.onyx.OnyxMetadataReader
+import com.booxsync.model.BookSortOption
 import com.booxsync.model.BooxBook
 import com.booxsync.model.CalibreColumnInfo
+import com.booxsync.model.CalibreLibraryBook
 import com.booxsync.model.DiagnosticsSnapshot
+import com.booxsync.model.DownloadedBookRecord
 import com.booxsync.model.SyncReport
 import com.booxsync.sync.ConnectionTestResult
 import com.booxsync.sync.SyncOrchestrator
@@ -24,6 +32,26 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+data class LibraryUiState(
+    val activeLibraryId: String = "",
+    val books: List<CalibreLibraryBook> = emptyList(),
+    val totalCount: Int = 0,
+    val query: String = "",
+    val sort: BookSortOption = BookSortOption.RECENT,
+    val unreadOnly: Boolean = false,
+    val isLoading: Boolean = false,
+    val isLoadingMore: Boolean = false,
+    val error: String? = null,
+    val notice: String? = null,
+    val downloadingProgress: Map<Int, Float> = emptyMap(),
+    val downloadedByBookId: Map<Int, DownloadedBookRecord> = emptyMap(),
+    val coverBitmaps: Map<Int, Bitmap> = emptyMap(),
+    val hasLoadedOnce: Boolean = false
+) {
+    val canLoadMore: Boolean
+        get() = books.size < totalCount && !isLoading && !isLoadingMore
+}
 
 data class MainUiState(
     val isLoadingLocal: Boolean = false,
@@ -39,7 +67,8 @@ data class MainUiState(
     val discoveredColumns: List<CalibreColumnInfo> = emptyList(),
     val diagnostics: DiagnosticsSnapshot? = null,
     val isLoadingDiagnostics: Boolean = false,
-    val settingsSavedBanner: String? = null
+    val settingsSavedBanner: String? = null,
+    val library: LibraryUiState = LibraryUiState()
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -47,6 +76,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val settingsRepository = SettingsRepository(appContext)
     private val orchestrator = SyncOrchestrator(appContext, settingsRepository)
     private val onyxReader = OnyxMetadataReader(appContext.contentResolver)
+    private val downloadedStore = DownloadedBooksStore(appContext)
+
+    private val coverInFlight = mutableSetOf<Int>()
+    private val coverMissing = mutableSetOf<Int>()
+    private var cachedApiClientKey: String = ""
+    private var cachedApiClient: CalibreApiClient? = null
 
     val settings: StateFlow<SyncSettings> = settingsRepository.settingsFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, SyncSettings())
@@ -56,6 +91,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         refreshLocalBooks()
+        refreshDownloadedRecords()
+    }
+
+    private fun getOrCreateClient(s: SyncSettings): CalibreApiClient {
+        val key = "${s.serverUrl}|${s.username}|${s.password}"
+        val existing = cachedApiClient
+        if (existing != null && cachedApiClientKey == key) return existing
+        val created = CalibreApiClient(
+            rawServerUrl = s.serverUrl,
+            username = s.username,
+            password = s.password
+        )
+        cachedApiClient = created
+        cachedApiClientKey = key
+        return created
     }
 
     fun refreshLocalBooks() {
@@ -78,6 +128,312 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             )
         }
+    }
+
+    fun refreshDownloadedRecords() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val map = downloadedStore.loadExisting().associateBy { it.bookId }
+            _uiState.update { state ->
+                state.copy(library = state.library.copy(downloadedByBookId = map))
+            }
+        }
+    }
+
+    fun loadLibrary(
+        query: String = _uiState.value.library.query,
+        sort: BookSortOption = _uiState.value.library.sort,
+        unreadOnly: Boolean = _uiState.value.library.unreadOnly
+    ) {
+        viewModelScope.launch {
+            val currentSettings = settingsRepository.getSettings()
+            if (!currentSettings.isServerConfigured) {
+                _uiState.update {
+                    it.copy(
+                        library = it.library.copy(
+                            query = query,
+                            sort = sort,
+                            unreadOnly = unreadOnly,
+                            error = "Configure your Calibre Content Server in Settings first."
+                        )
+                    )
+                }
+                return@launch
+            }
+
+            _uiState.update {
+                it.copy(
+                    library = it.library.copy(
+                        query = query,
+                        sort = sort,
+                        unreadOnly = unreadOnly,
+                        isLoading = true,
+                        error = null,
+                        notice = null
+                    )
+                )
+            }
+
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val client = getOrCreateClient(currentSettings)
+                    val libraryId = resolveLibraryId(client, currentSettings)
+                    val effectiveQuery = buildEffectiveQuery(query, unreadOnly, currentSettings)
+                    client.searchBooks(
+                        libraryId = libraryId,
+                        query = effectiveQuery,
+                        sort = sort,
+                        offset = 0,
+                        limit = LIBRARY_PAGE_SIZE
+                    )
+                }
+            }
+
+            refreshDownloadedRecords()
+
+            result.fold(
+                onSuccess = { page ->
+                    _uiState.update { state ->
+                        state.copy(
+                            library = state.library.copy(
+                                activeLibraryId = page.libraryId,
+                                books = page.books,
+                                totalCount = page.totalCount,
+                                isLoading = false,
+                                error = null,
+                                hasLoadedOnce = true
+                            )
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    _uiState.update { state ->
+                        state.copy(
+                            library = state.library.copy(
+                                isLoading = false,
+                                error = err.message ?: "Failed to load Calibre library",
+                                hasLoadedOnce = true
+                            )
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun loadMoreLibrary() {
+        val lib = _uiState.value.library
+        if (!lib.canLoadMore) return
+
+        viewModelScope.launch {
+            val currentSettings = settingsRepository.getSettings()
+            if (!currentSettings.isServerConfigured) return@launch
+
+            _uiState.update { it.copy(library = it.library.copy(isLoadingMore = true, error = null)) }
+
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val client = getOrCreateClient(currentSettings)
+                    val libraryId = lib.activeLibraryId.ifBlank { resolveLibraryId(client, currentSettings) }
+                    val effectiveQuery = buildEffectiveQuery(lib.query, lib.unreadOnly, currentSettings)
+                    client.searchBooks(
+                        libraryId = libraryId,
+                        query = effectiveQuery,
+                        sort = lib.sort,
+                        offset = lib.books.size,
+                        limit = LIBRARY_PAGE_SIZE
+                    )
+                }
+            }
+
+            result.fold(
+                onSuccess = { page ->
+                    _uiState.update { state ->
+                        val merged = (state.library.books + page.books).distinctBy { it.bookId }
+                        state.copy(
+                            library = state.library.copy(
+                                activeLibraryId = page.libraryId,
+                                books = merged,
+                                totalCount = page.totalCount,
+                                isLoadingMore = false,
+                                error = null
+                            )
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    _uiState.update { state ->
+                        state.copy(
+                            library = state.library.copy(
+                                isLoadingMore = false,
+                                error = err.message ?: "Failed to load more books"
+                            )
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun loadCoverIfNeeded(bookId: Int) {
+        val libState = _uiState.value.library
+        if (libState.coverBitmaps.containsKey(bookId)) return
+        if (bookId in coverInFlight || bookId in coverMissing) return
+        val libraryId = libState.activeLibraryId.ifBlank { return }
+
+        coverInFlight += bookId
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val currentSettings = settingsRepository.getSettings()
+                if (!currentSettings.showCoversInLibrary || !currentSettings.isServerConfigured) return@launch
+                val client = getOrCreateClient(currentSettings)
+                val bytes = client.fetchCoverThumbnail(libraryId = libraryId, bookId = bookId)
+                if (bytes == null) {
+                    coverMissing += bookId
+                    return@launch
+                }
+                val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                if (bitmap == null) {
+                    coverMissing += bookId
+                    return@launch
+                }
+                _uiState.update { state ->
+                    val currentMap = state.library.coverBitmaps
+                    // Cap in-memory thumbnail cache to keep RAM lean on e-reader
+                    val trimmed = if (currentMap.size >= MAX_COVER_CACHE_SIZE) {
+                        currentMap.entries.drop(30).associate { it.key to it.value }
+                    } else {
+                        currentMap
+                    }
+                    state.copy(
+                        library = state.library.copy(
+                            coverBitmaps = trimmed + (bookId to bitmap)
+                        )
+                    )
+                }
+            } finally {
+                coverInFlight -= bookId
+            }
+        }
+    }
+
+    fun downloadBook(book: CalibreLibraryBook, requestedFormat: String? = null) {
+        val lib = _uiState.value.library
+        if (lib.downloadingProgress.containsKey(book.bookId)) return
+
+        viewModelScope.launch {
+            val currentSettings = settingsRepository.getSettings()
+            val format = requestedFormat
+                ?: BookDownloader.chooseBestFormat(book.formats, currentSettings.preferredFormat)
+
+            if (format.isNullOrBlank()) {
+                _uiState.update {
+                    it.copy(
+                        library = it.library.copy(
+                            error = "'${book.title}' has no downloadable ebook formats in Calibre."
+                        )
+                    )
+                }
+                return@launch
+            }
+
+            _uiState.update { state ->
+                state.copy(
+                    library = state.library.copy(
+                        error = null,
+                        notice = null,
+                        downloadingProgress = state.library.downloadingProgress + (book.bookId to 0f)
+                    )
+                )
+            }
+
+            val client = getOrCreateClient(currentSettings)
+            val libraryId = withContext(Dispatchers.IO) {
+                lib.activeLibraryId.ifBlank { resolveLibraryId(client, currentSettings) }
+            }
+
+            val result = BookDownloader.downloadBook(
+                context = appContext,
+                client = client,
+                store = downloadedStore,
+                settings = currentSettings,
+                libraryId = libraryId,
+                book = book,
+                format = format,
+                onProgress = { progress ->
+                    _uiState.update { state ->
+                        state.copy(
+                            library = state.library.copy(
+                                downloadingProgress = state.library.downloadingProgress + (book.bookId to progress)
+                            )
+                        )
+                    }
+                }
+            )
+
+            result.fold(
+                onSuccess = { record ->
+                    _uiState.update { state ->
+                        state.copy(
+                            library = state.library.copy(
+                                downloadingProgress = state.library.downloadingProgress - book.bookId,
+                                downloadedByBookId = state.library.downloadedByBookId + (book.bookId to record),
+                                notice = "Downloaded '${book.title}' (${record.format}) to /${currentSettings.downloadFolder}"
+                            )
+                        )
+                    }
+                    refreshLocalBooks()
+                },
+                onFailure = { err ->
+                    _uiState.update { state ->
+                        state.copy(
+                            library = state.library.copy(
+                                downloadingProgress = state.library.downloadingProgress - book.bookId,
+                                error = err.message ?: "Download failed for '${book.title}'"
+                            )
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun openDownloadedBook(record: DownloadedBookRecord) {
+        val result = BookDownloader.openBookInReader(appContext, record.localPath)
+        result.onFailure { err ->
+            _uiState.update { state ->
+                state.copy(library = state.library.copy(error = err.message ?: "Unable to open book"))
+            }
+            refreshDownloadedRecords()
+        }
+    }
+
+    fun dismissLibraryMessage() {
+        _uiState.update { it.copy(library = it.library.copy(error = null, notice = null)) }
+    }
+
+    private suspend fun resolveLibraryId(client: CalibreApiClient, settings: SyncSettings): String {
+        if (settings.libraryId.isNotBlank()) return settings.libraryId
+        return client.getLibraryInfo().defaultLibraryId
+    }
+
+    private fun buildEffectiveQuery(
+        rawQuery: String,
+        unreadOnly: Boolean,
+        settings: SyncSettings
+    ): String {
+        val parts = mutableListOf<String>()
+        if (rawQuery.isNotBlank()) parts += rawQuery.trim()
+        if (unreadOnly) {
+            val readCol = SettingsRepository.normalizeColumnName(settings.readColumn)
+            if (readCol.isNotEmpty()) {
+                when (settings.readColumnDatatype.lowercase()) {
+                    "bool" -> parts += "not $readCol:true"
+                    "text", "enumeration" -> parts += "not $readCol:\"=Read\""
+                    else -> parts += "not $readCol:true"
+                }
+            }
+        }
+        return parts.joinToString(" and ")
     }
 
     fun runSync(dryRun: Boolean) {
@@ -155,7 +511,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 enabled = updated.backgroundSyncEnabled,
                 intervalHours = updated.backgroundSyncIntervalHours
             )
-            _uiState.update { it.copy(settingsSavedBanner = "Settings saved.") }
+            // Reset cover cache if server or library changed
+            coverInFlight.clear()
+            coverMissing.clear()
+            _uiState.update {
+                it.copy(
+                    settingsSavedBanner = "Settings saved.",
+                    library = it.library.copy(
+                        coverBitmaps = emptyMap(),
+                        hasLoadedOnce = false
+                    )
+                )
+            }
             refreshLocalBooks()
         }
     }
@@ -204,11 +571,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         appendLine("metadata.calibre Source: ${snapshot.metadataCalibreSource ?: "Not found"}")
         appendLine("metadata.calibre Books: ${snapshot.metadataCalibreCount}")
         if (snapshot.metadataCalibreError != null) appendLine("metadata.calibre Error: ${snapshot.metadataCalibreError}")
+        appendLine("Wi-Fi Downloaded Books Tracked: ${_uiState.value.library.downloadedByBookId.size}")
         appendLine()
         appendLine("Sample Rows (${snapshot.sampleRows.size}):")
         snapshot.sampleRows.forEachIndexed { idx, row ->
             appendLine("--- Row ${idx + 1} ---")
             row.forEach { (k, v) -> appendLine("  $k = $v") }
         }
+    }
+
+    companion object {
+        private const val LIBRARY_PAGE_SIZE = 30
+        private const val MAX_COVER_CACHE_SIZE = 150
     }
 }

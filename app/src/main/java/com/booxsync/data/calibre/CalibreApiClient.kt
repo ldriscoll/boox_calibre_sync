@@ -1,8 +1,10 @@
 package com.booxsync.data.calibre
 
+import com.booxsync.model.BookSortOption
 import com.booxsync.model.CalibreColumnInfo
 import com.booxsync.model.CalibreLibraryBook
 import com.booxsync.model.CalibreLibraryInfo
+import com.booxsync.model.CalibreSearchPage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -13,13 +15,15 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
@@ -36,8 +40,10 @@ class CalibreApiException(
  * Uses:
  * - GET  /ajax/library-info
  * - GET  /interface-data/books-init?library_id=...&num=1 (for custom column field_metadata)
- * - GET  /ajax/search/{library_id}?num=...&offset=...
+ * - GET  /ajax/search/{library_id}?query=...&sort=...&sort_order=...&num=...&offset=...
  * - GET  /ajax/books/{library_id}?ids=...
+ * - GET  /get/thumb/{book_id}/{library_id}?sz=180x270
+ * - GET  /get/{format}/{book_id}/{library_id}
  * - POST /cdb/set-fields/{book_id}/{library_id}
  */
 class CalibreApiClient(
@@ -52,7 +58,7 @@ class CalibreApiClient(
 
     private val client: OkHttpClient = (baseClient ?: OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
+        .readTimeout(60, TimeUnit.SECONDS)
         .writeTimeout(30, TimeUnit.SECONDS)
         .build())
         .newBuilder()
@@ -116,6 +122,52 @@ class CalibreApiClient(
         columns.sortedBy { it.lookupName.lowercase() }
     }
 
+    suspend fun searchBooks(
+        libraryId: String,
+        query: String = "",
+        sort: BookSortOption = BookSortOption.RECENT,
+        offset: Int = 0,
+        limit: Int = 30
+    ): CalibreSearchPage = withContext(Dispatchers.IO) {
+        val encodedLib = encodePath(libraryId)
+        val url = buildString {
+            append("$baseUrl/ajax/search/$encodedLib")
+            append("?num=$limit")
+            append("&offset=$offset")
+            append("&sort=${encodeQuery(sort.calibreField)}")
+            append("&sort_order=${encodeQuery(sort.sortOrder)}")
+            if (query.isNotBlank()) {
+                append("&query=${encodeQuery(query.trim())}")
+            }
+        }
+
+        val searchBody = executeGet(url)
+        val searchRoot = json.parseToJsonElement(searchBody).jsonObject
+        val bookIds = (searchRoot["book_ids"] as? JsonArray)
+            ?.mapNotNull { (it as? JsonPrimitive)?.intOrNull }
+            .orEmpty()
+        val totalNum = (searchRoot["total_num"] as? JsonPrimitive)?.intOrNull ?: bookIds.size
+
+        if (bookIds.isEmpty()) {
+            return@withContext CalibreSearchPage(
+                libraryId = libraryId,
+                books = emptyList(),
+                totalCount = totalNum,
+                offset = offset
+            )
+        }
+
+        val booksById = fetchBooksByIds(libraryId, bookIds).associateBy { it.bookId }
+        val ordered = bookIds.mapNotNull { booksById[it] }
+
+        CalibreSearchPage(
+            libraryId = libraryId,
+            books = ordered,
+            totalCount = totalNum,
+            offset = offset
+        )
+    }
+
     suspend fun fetchAllBooks(libraryId: String): List<CalibreLibraryBook> = withContext(Dispatchers.IO) {
         val encodedLib = encodePath(libraryId)
         val allIds = mutableListOf<Int>()
@@ -135,9 +187,13 @@ class CalibreApiClient(
         }
 
         if (allIds.isEmpty()) return@withContext emptyList()
+        fetchBooksByIds(libraryId, allIds)
+    }
 
-        val result = ArrayList<CalibreLibraryBook>(allIds.size)
-        for (chunk in allIds.chunked(150)) {
+    private fun fetchBooksByIds(libraryId: String, ids: List<Int>): List<CalibreLibraryBook> {
+        val encodedLib = encodePath(libraryId)
+        val result = ArrayList<CalibreLibraryBook>(ids.size)
+        for (chunk in ids.chunked(150)) {
             val idsParam = chunk.joinToString(",")
             val booksBody = executeGet("$baseUrl/ajax/books/$encodedLib?ids=$idsParam")
             val booksRoot = json.parseToJsonElement(booksBody).jsonObject
@@ -147,38 +203,147 @@ class CalibreApiClient(
                 val bookId = idKey.toIntOrNull()
                     ?: (bookObj["application_id"] as? JsonPrimitive)?.intOrNull
                     ?: continue
-
-                val title = (bookObj["title"] as? JsonPrimitive)?.content.orEmpty()
-                val uuid = (bookObj["uuid"] as? JsonPrimitive)?.takeIf { it.isString }?.content
-                val authors = (bookObj["authors"] as? JsonArray)
-                    ?.mapNotNull { (it as? JsonPrimitive)?.content?.trim()?.takeIf(String::isNotEmpty) }
-                    .orEmpty()
-
-                val customValues = LinkedHashMap<String, JsonElement?>()
-                val userMeta = bookObj["user_metadata"] as? JsonObject
-                userMeta?.forEach { (colName, colElem) ->
-                    if (colName.startsWith("#")) {
-                        val valueElem = (colElem as? JsonObject)?.get("#value#")
-                        customValues[colName] = valueElem?.takeUnless { it is JsonNull }
-                    }
-                }
-                // Also inspect top-level custom keys if present
-                bookObj.forEach { (key, valueElem) ->
-                    if (key.startsWith("#") && !customValues.containsKey(key)) {
-                        customValues[key] = valueElem.takeUnless { it is JsonNull }
-                    }
-                }
-
-                result += CalibreLibraryBook(
-                    bookId = bookId,
-                    uuid = uuid,
-                    title = title,
-                    authors = authors,
-                    customValues = customValues
-                )
+                result += parseBookObject(bookId, bookObj)
             }
         }
-        result
+        return result
+    }
+
+    private fun parseBookObject(bookId: Int, bookObj: JsonObject): CalibreLibraryBook {
+        val title = (bookObj["title"] as? JsonPrimitive)?.content.orEmpty()
+        val uuid = (bookObj["uuid"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+        val authors = (bookObj["authors"] as? JsonArray)
+            ?.mapNotNull { (it as? JsonPrimitive)?.content?.trim()?.takeIf(String::isNotEmpty) }
+            .orEmpty()
+
+        val formats = (bookObj["formats"] as? JsonArray)
+            ?.mapNotNull { (it as? JsonPrimitive)?.content?.trim()?.uppercase()?.takeIf(String::isNotEmpty) }
+            ?.distinct()
+            ?.takeIf { it.isNotEmpty() }
+            ?: (bookObj["format_metadata"] as? JsonObject)?.keys?.map { it.uppercase() }?.distinct().orEmpty()
+
+        val series = (bookObj["series"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() }
+        val seriesIndex = (bookObj["series_index"] as? JsonPrimitive)?.doubleOrNull
+        val tags = (bookObj["tags"] as? JsonArray)
+            ?.mapNotNull { (it as? JsonPrimitive)?.content?.trim()?.takeIf(String::isNotEmpty) }
+            .orEmpty()
+        val timestamp = (bookObj["timestamp"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+
+        val customValues = LinkedHashMap<String, JsonElement?>()
+        val userMeta = bookObj["user_metadata"] as? JsonObject
+        userMeta?.forEach { (colName, colElem) ->
+            if (colName.startsWith("#")) {
+                val valueElem = (colElem as? JsonObject)?.get("#value#")
+                customValues[colName] = valueElem?.takeUnless { it is JsonNull }
+            }
+        }
+        bookObj.forEach { (key, valueElem) ->
+            if (key.startsWith("#") && !customValues.containsKey(key)) {
+                customValues[key] = valueElem.takeUnless { it is JsonNull }
+            }
+        }
+
+        return CalibreLibraryBook(
+            bookId = bookId,
+            uuid = uuid,
+            title = title,
+            authors = authors,
+            customValues = customValues,
+            formats = formats,
+            series = series,
+            seriesIndex = seriesIndex,
+            tags = tags,
+            timestamp = timestamp
+        )
+    }
+
+    suspend fun fetchCoverThumbnail(
+        libraryId: String,
+        bookId: Int,
+        size: String = "180x270"
+    ): ByteArray? = withContext(Dispatchers.IO) {
+        val encodedLib = encodePath(libraryId)
+        val request = Request.Builder()
+            .url("$baseUrl/get/thumb/$bookId/$encodedLib?sz=${encodeQuery(size)}")
+            .get()
+            .build()
+
+        runCatching {
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return@use null
+                response.body?.bytes()?.takeIf { it.isNotEmpty() }
+            }
+        }.getOrNull()
+    }
+
+    suspend fun downloadBook(
+        libraryId: String,
+        bookId: Int,
+        format: String,
+        targetFile: File,
+        onProgress: (Float) -> Unit = {}
+    ): File = withContext(Dispatchers.IO) {
+        val encodedLib = encodePath(libraryId)
+        val fmtLower = format.trim().lowercase()
+        val request = Request.Builder()
+            .url("$baseUrl/get/$fmtLower/$bookId/$encodedLib")
+            .get()
+            .build()
+
+        targetFile.parentFile?.mkdirs()
+        val tempFile = File(targetFile.parentFile, "${targetFile.name}.part")
+
+        try {
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    val hint = when (response.code) {
+                        401 -> "Authentication failed (401) while downloading."
+                        404 -> "Format '$format' was not found on Calibre server for book #$bookId."
+                        else -> "Download failed with HTTP ${response.code}."
+                    }
+                    throw CalibreApiException(hint, httpCode = response.code)
+                }
+
+                val body = response.body ?: throw CalibreApiException("Empty response body from Calibre server.")
+                val totalBytes = body.contentLength()
+                var downloadedBytes = 0L
+
+                body.byteStream().use { input ->
+                    FileOutputStream(tempFile).use { output ->
+                        val buffer = ByteArray(16 * 1024)
+                        var read: Int
+                        var lastReportedPct = -1
+                        while (input.read(buffer).also { read = it } != -1) {
+                            output.write(buffer, 0, read)
+                            downloadedBytes += read
+                            if (totalBytes > 0L) {
+                                val fraction = (downloadedBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
+                                val pct = (fraction * 100).toInt()
+                                if (pct != lastReportedPct) {
+                                    lastReportedPct = pct
+                                    onProgress(fraction)
+                                }
+                            } else if (lastReportedPct == -1) {
+                                lastReportedPct = 0
+                                onProgress(-1f)
+                            }
+                        }
+                        output.flush()
+                    }
+                }
+            }
+
+            if (targetFile.exists()) targetFile.delete()
+            if (!tempFile.renameTo(targetFile)) {
+                tempFile.copyTo(targetFile, overwrite = true)
+                tempFile.delete()
+            }
+            onProgress(1f)
+            targetFile
+        } catch (t: Throwable) {
+            tempFile.delete()
+            throw t
+        }
     }
 
     suspend fun updateBookFields(

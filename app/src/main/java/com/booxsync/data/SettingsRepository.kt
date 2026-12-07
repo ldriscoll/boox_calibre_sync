@@ -33,6 +33,9 @@ data class SyncSettings(
     val metadataCalibreUri: String = "",
     val backgroundSyncEnabled: Boolean = false,
     val backgroundSyncIntervalHours: Long = 6L,
+    val downloadFolder: String = "Books/Calibre",
+    val preferredFormat: String = "EPUB",
+    val showCoversInLibrary: Boolean = true,
     val lastSyncTimestampMillis: Long = 0L,
     val lastSyncSummary: String = ""
 ) {
@@ -60,6 +63,9 @@ class SettingsRepository(private val context: Context) {
         val METADATA_CALIBRE_URI = stringPreferencesKey("metadata_calibre_uri")
         val BG_SYNC_ENABLED = booleanPreferencesKey("bg_sync_enabled")
         val BG_SYNC_INTERVAL_HOURS = longPreferencesKey("bg_sync_interval_hours")
+        val DOWNLOAD_FOLDER = stringPreferencesKey("download_folder")
+        val PREFERRED_FORMAT = stringPreferencesKey("preferred_format")
+        val SHOW_COVERS = booleanPreferencesKey("show_covers")
         val LAST_SYNC_TS = longPreferencesKey("last_sync_ts")
         val LAST_SYNC_SUMMARY = stringPreferencesKey("last_sync_summary")
     }
@@ -83,6 +89,9 @@ class SettingsRepository(private val context: Context) {
             metadataCalibreUri = prefs[Keys.METADATA_CALIBRE_URI] ?: "",
             backgroundSyncEnabled = prefs[Keys.BG_SYNC_ENABLED] ?: false,
             backgroundSyncIntervalHours = prefs[Keys.BG_SYNC_INTERVAL_HOURS] ?: 6L,
+            downloadFolder = prefs[Keys.DOWNLOAD_FOLDER] ?: "Books/Calibre",
+            preferredFormat = prefs[Keys.PREFERRED_FORMAT] ?: "EPUB",
+            showCoversInLibrary = prefs[Keys.SHOW_COVERS] ?: true,
             lastSyncTimestampMillis = prefs[Keys.LAST_SYNC_TS] ?: 0L,
             lastSyncSummary = prefs[Keys.LAST_SYNC_SUMMARY] ?: ""
         )
@@ -111,6 +120,9 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.METADATA_CALIBRE_URI] = updated.metadataCalibreUri
             prefs[Keys.BG_SYNC_ENABLED] = updated.backgroundSyncEnabled
             prefs[Keys.BG_SYNC_INTERVAL_HOURS] = updated.backgroundSyncIntervalHours.coerceIn(1L, 168L)
+            prefs[Keys.DOWNLOAD_FOLDER] = updated.downloadFolder.trim().trim('/').ifBlank { "Books/Calibre" }
+            prefs[Keys.PREFERRED_FORMAT] = updated.preferredFormat.trim().uppercase().ifBlank { "EPUB" }
+            prefs[Keys.SHOW_COVERS] = updated.showCoversInLibrary
             prefs[Keys.LAST_SYNC_TS] = updated.lastSyncTimestampMillis
             prefs[Keys.LAST_SYNC_SUMMARY] = updated.lastSyncSummary
         }

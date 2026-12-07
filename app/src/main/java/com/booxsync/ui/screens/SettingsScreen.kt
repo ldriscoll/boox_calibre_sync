@@ -89,6 +89,9 @@ fun SettingsScreen(
     var bgIntervalHours by remember(settings.backgroundSyncIntervalHours) {
         mutableStateOf(settings.backgroundSyncIntervalHours)
     }
+    var downloadFolder by remember(settings.downloadFolder) { mutableStateOf(settings.downloadFolder) }
+    var preferredFormat by remember(settings.preferredFormat) { mutableStateOf(settings.preferredFormat) }
+    var showCovers by remember(settings.showCoversInLibrary) { mutableStateOf(settings.showCoversInLibrary) }
 
     val documentPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -112,7 +115,10 @@ fun SettingsScreen(
         onlySyncOpenedBooks = onlySyncOpened,
         neverDowngradeReadStatus = neverDowngrade,
         backgroundSyncEnabled = bgSyncEnabled,
-        backgroundSyncIntervalHours = bgIntervalHours
+        backgroundSyncIntervalHours = bgIntervalHours,
+        downloadFolder = downloadFolder,
+        preferredFormat = preferredFormat,
+        showCoversInLibrary = showCovers
     )
 
     LaunchedEffect(uiState.discoveredLibraries) {
@@ -285,8 +291,40 @@ fun SettingsScreen(
             )
         }
 
-        // Section 3: Matching & metadata.calibre
-        SettingsSectionCard("3. USB metadata.calibre Matching") {
+        // Section 3: Wi-Fi Downloads & Library Browser
+        SettingsSectionCard("3. Wi-Fi Library & Downloads") {
+            OutlinedTextField(
+                value = downloadFolder,
+                onValueChange = { downloadFolder = it },
+                label = { Text("Download folder inside internal storage (e.g. Books/Calibre)") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Text("Preferred download format:", style = MaterialTheme.typography.labelMedium)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                listOf("EPUB", "PDF", "AZW3", "MOBI", "CBZ").forEach { fmt ->
+                    SelectableChip(
+                        label = fmt,
+                        selected = preferredFormat.equals(fmt, ignoreCase = true),
+                        onClick = { preferredFormat = fmt }
+                    )
+                }
+            }
+            ToggleRow(
+                title = "Show book cover thumbnails",
+                subtitle = "Displays color cover thumbnails in the Library tab (great on Kaleido 3 color e-ink).",
+                checked = showCovers,
+                onCheckedChange = { showCovers = it }
+            )
+        }
+
+        // Section 4: Matching & metadata.calibre
+        SettingsSectionCard("4. USB metadata.calibre Matching") {
             Text(
                 text = "When you send books via Calibre USB, Calibre writes metadata.calibre to your Boox storage for exact 1-to-1 book matching.",
                 style = MaterialTheme.typography.bodyMedium
@@ -342,8 +380,8 @@ fun SettingsScreen(
             }
         }
 
-        // Section 4: Sync Rules & Background Sync
-        SettingsSectionCard("4. Sync Behavior & Background Sync") {
+        // Section 5: Sync Rules & Background Sync
+        SettingsSectionCard("5. Sync Behavior & Background Sync") {
             OutlinedTextField(
                 value = finishedThreshold,
                 onValueChange = { value -> finishedThreshold = value.filter(Char::isDigit).take(3) },

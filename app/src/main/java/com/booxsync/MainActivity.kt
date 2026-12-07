@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Sync
@@ -34,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.booxsync.ui.MainViewModel
 import com.booxsync.ui.screens.DiagnosticsScreen
+import com.booxsync.ui.screens.LibraryScreen
 import com.booxsync.ui.screens.SettingsScreen
 import com.booxsync.ui.screens.SyncScreen
 import com.booxsync.ui.theme.BooxSyncTheme
@@ -57,7 +59,7 @@ private fun BooxSyncRootScreen(viewModel: MainViewModel = viewModel()) {
     val uiState by viewModel.uiState.collectAsState()
     var currentTab by rememberSaveable { mutableIntStateOf(0) }
 
-    val titles = listOf("Boox Calibre Sync", "Settings", "Diagnostics & Setup")
+    val titles = listOf("Boox Calibre Sync", "Calibre Library", "Settings", "Diagnostics & Setup")
 
     Scaffold(
         containerColor = EInkColors.Background,
@@ -99,13 +101,20 @@ private fun BooxSyncRootScreen(viewModel: MainViewModel = viewModel()) {
                     NavigationBarItem(
                         selected = currentTab == 1,
                         onClick = { currentTab = 1 },
-                        icon = { Icon(Icons.Filled.Settings, contentDescription = "Settings") },
-                        label = { Text("Settings") },
+                        icon = { Icon(Icons.AutoMirrored.Filled.MenuBook, contentDescription = "Library") },
+                        label = { Text("Library") },
                         colors = itemColors
                     )
                     NavigationBarItem(
                         selected = currentTab == 2,
                         onClick = { currentTab = 2 },
+                        icon = { Icon(Icons.Filled.Settings, contentDescription = "Settings") },
+                        label = { Text("Settings") },
+                        colors = itemColors
+                    )
+                    NavigationBarItem(
+                        selected = currentTab == 3,
+                        onClick = { currentTab = 3 },
                         icon = { Icon(Icons.Filled.Build, contentDescription = "Diagnostics") },
                         label = { Text("Diagnostics") },
                         colors = itemColors
@@ -127,9 +136,20 @@ private fun BooxSyncRootScreen(viewModel: MainViewModel = viewModel()) {
                     onSyncNow = { viewModel.runSync(dryRun = false) },
                     onPreviewSync = { viewModel.runSync(dryRun = true) },
                     onRefreshLocal = { viewModel.refreshLocalBooks() },
-                    onOpenSettings = { currentTab = 1 }
+                    onOpenSettings = { currentTab = 2 }
                 )
-                1 -> SettingsScreen(
+                1 -> LibraryScreen(
+                    settings = settings,
+                    libraryState = uiState.library,
+                    onSearch = { q, sort, unreadOnly -> viewModel.loadLibrary(q, sort, unreadOnly) },
+                    onLoadMore = { viewModel.loadMoreLibrary() },
+                    onRequestCover = { bookId -> viewModel.loadCoverIfNeeded(bookId) },
+                    onDownloadBook = { book, fmt -> viewModel.downloadBook(book, fmt) },
+                    onOpenBook = { record -> viewModel.openDownloadedBook(record) },
+                    onDismissMessage = { viewModel.dismissLibraryMessage() },
+                    onOpenSettings = { currentTab = 2 }
+                )
+                2 -> SettingsScreen(
                     settings = settings,
                     uiState = uiState,
                     onSave = { viewModel.saveSettings(it) },
@@ -138,7 +158,7 @@ private fun BooxSyncRootScreen(viewModel: MainViewModel = viewModel()) {
                     onClearMetadataCalibre = { viewModel.clearMetadataCalibreUri() },
                     onDismissBanner = { viewModel.clearSettingsBanner() }
                 )
-                2 -> DiagnosticsScreen(
+                3 -> DiagnosticsScreen(
                     uiState = uiState,
                     onRunDiagnostics = { viewModel.loadDiagnostics() },
                     onFormatReport = { viewModel.buildDiagnosticsText(it) }

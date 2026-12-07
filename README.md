@@ -4,10 +4,11 @@ An e-ink optimized Android app built for the **Onyx Boox Go Color 7** (and other
 
 ## How It Works
 
-1. **Reads NeoReader progress locally (no root required):** Queries Onyx's system `ContentProvider` (`content://com.onyx.content.database.ContentProvider/Metadata`) using `com.onyx.READ_APP_DATA` to extract each book's file path, reading percentage/page, reading status (`Unread`, `Reading`, `Finished`), and last read timestamp.
-2. **Exact book matching for Calibre USB transfers:** Automatically parses Calibre's `metadata.calibre` file (written whenever you use Calibre's USB **"Send to device"**) for exact 1-to-1 book ID / UUID matching, with normalized Title + Author fallback for manually copied books.
-3. **Direct Calibre Content Server sync (no extra backend or plugin needed):** Talks directly to Calibre's built-in Content Server (supporting HTTP Digest and Basic auth), discovers your custom `#...` columns, and updates only changed fields via `/cdb/set-fields/{book_id}/{library_id}`.
-4. **Manual + optional Wi-Fi background sync:** Includes a **Preview** (dry run) button, a **Sync Now** button, and optional `WorkManager` periodic background sync constrained to Wi-Fi + healthy battery.
+1. **Browse & download books directly over Wi-Fi:** Use the **Library** tab to search, sort, and filter your Calibre library (with color cover thumbnails on the Boox Go Color 7), download `EPUB` (or other formats) straight into `/Books/Calibre/`, and open them directly in NeoReader.
+2. **Reads NeoReader progress locally (no root required):** Queries Onyx's system `ContentProvider` (`content://com.onyx.content.database.ContentProvider/Metadata`) using `com.onyx.READ_APP_DATA` to extract each book's file path, reading percentage/page, reading status (`Unread`, `Reading`, `Finished`), and last read timestamp.
+3. **Exact book matching (Wi-Fi downloads & USB transfers):** Tracks every book downloaded from the Library tab locally *and* parses Calibre's `metadata.calibre` file (written by USB **"Send to device"**) for exact 1-to-1 book ID / UUID matching, with normalized Title + Author fallback for manually copied books.
+4. **Direct Calibre Content Server sync (no extra backend or plugin needed):** Talks directly to Calibre's built-in Content Server (supporting HTTP Digest and Basic auth), discovers your custom `#...` columns, and updates only changed fields via `/cdb/set-fields/{book_id}/{library_id}`.
+5. **Manual + optional Wi-Fi background sync:** Includes a **Preview** (dry run) button, a **Sync Now** button, and optional `WorkManager` periodic background sync constrained to Wi-Fi + healthy battery.
 
 ---
 

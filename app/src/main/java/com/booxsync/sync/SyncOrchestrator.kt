@@ -4,6 +4,7 @@ import android.content.Context
 import com.booxsync.data.SettingsRepository
 import com.booxsync.data.SyncSettings
 import com.booxsync.data.calibre.CalibreApiClient
+import com.booxsync.data.calibre.DownloadedBooksStore
 import com.booxsync.data.calibre.MetadataCalibreParser
 import com.booxsync.data.onyx.OnyxMetadataReader
 import com.booxsync.model.CalibreColumnInfo
@@ -79,11 +80,14 @@ class SyncOrchestrator(
                     .readBooks(finishedThresholdPercent = settings.finishedThresholdPercent)
                     .getOrThrow()
 
-                // 2. Load optional metadata.calibre (for exact USB Send-to-device matching)
+                // 2. Load optional metadata.calibre (USB) + local downloaded books manifest (Wi-Fi)
                 val metaLoad = MetadataCalibreParser.loadFromDevice(
                     context = context,
                     customUriString = settings.metadataCalibreUri.ifBlank { null }
                 )
+                val downloadedDeviceBooks = DownloadedBooksStore(context).loadAsCalibreDeviceBooks()
+                val combinedDeviceBooks = (downloadedDeviceBooks + metaLoad.books)
+                    .distinctBy { MetadataCalibreParser.normalizeRelativePath(it.lpath) }
 
                 // 3. Connect to Calibre Content Server and load library catalog
                 val client = CalibreApiClient(
@@ -98,7 +102,7 @@ class SyncOrchestrator(
                 // 4. Match & compute diffs
                 val matcher = BookMatcher(
                     calibreLibraryBooks = calibreBooks,
-                    deviceBooks = metaLoad.books
+                    deviceBooks = combinedDeviceBooks
                 )
 
                 val finalItems = mutableListOf<SyncPlanItem>()

@@ -49,7 +49,41 @@ data class CalibreLibraryBook(
     val uuid: String?,
     val title: String,
     val authors: List<String>,
-    val customValues: Map<String, JsonElement?> = emptyMap()
+    val customValues: Map<String, JsonElement?> = emptyMap(),
+    val formats: List<String> = emptyList(),
+    val series: String? = null,
+    val seriesIndex: Double? = null,
+    val tags: List<String> = emptyList(),
+    val timestamp: String? = null
+)
+
+enum class BookSortOption(
+    val label: String,
+    val calibreField: String,
+    val sortOrder: String
+) {
+    RECENT("Recent", "timestamp", "desc"),
+    TITLE("Title", "title", "asc"),
+    AUTHOR("Author", "authors", "asc"),
+    SERIES("Series", "series", "asc")
+}
+
+data class CalibreSearchPage(
+    val libraryId: String,
+    val books: List<CalibreLibraryBook>,
+    val totalCount: Int,
+    val offset: Int
+)
+
+data class DownloadedBookRecord(
+    val bookId: Int,
+    val uuid: String?,
+    val libraryId: String,
+    val title: String,
+    val authors: List<String>,
+    val format: String,
+    val localPath: String,
+    val downloadedAtMillis: Long
 )
 
 enum class MatchConfidence(val label: String) {
