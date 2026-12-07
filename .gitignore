@@ -6,6 +6,7 @@ local.properties
 *.iml
 *.jks
 *.keystore
+keystore.properties
 *.apk
 *.aab
 *.ap_
