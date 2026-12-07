@@ -4,7 +4,9 @@ import com.booxsync.data.calibre.MetadataCalibreParser
 import com.booxsync.model.BooxBook
 import com.booxsync.model.CalibreDeviceBook
 import com.booxsync.model.CalibreLibraryBook
+import com.booxsync.model.DownloadedBookRecord
 import com.booxsync.model.MatchConfidence
+import java.io.File
 import java.text.Normalizer
 
 data class BookMatchResult(
@@ -135,13 +137,19 @@ class BookMatcher(
             }
         }
 
-        // Unambiguous exact title match even if NeoReader didn't populate author
-        val exactTitleMatches = byNormalizedTitle[normTitle].orEmpty()
-        if (exactTitleMatches.size == 1) {
-            return BookMatchResult(exactTitleMatches.first(), MatchConfidence.TITLE_ONLY)
+        // Unambiguous title match only when at least one side has no author metadata
+        // (avoids false positives when two different authors share a title or short title)
+        val authorCompatibleExact = byNormalizedTitle[normTitle].orEmpty().filter { calibreBook ->
+            booxAuthorTokens.isEmpty() || calibreBook.authors.flatMap { authorTokens(it) }.isEmpty()
         }
-        if (candidates.size == 1) {
-            return BookMatchResult(candidates.first(), MatchConfidence.TITLE_ONLY)
+        if (authorCompatibleExact.size == 1 && byNormalizedTitle[normTitle].orEmpty().size == 1) {
+            return BookMatchResult(authorCompatibleExact.first(), MatchConfidence.TITLE_ONLY)
+        }
+        val authorCompatibleCandidates = candidates.filter { calibreBook ->
+            booxAuthorTokens.isEmpty() || calibreBook.authors.flatMap { authorTokens(it) }.isEmpty()
+        }
+        if (authorCompatibleCandidates.size == 1 && candidates.size == 1) {
+            return BookMatchResult(authorCompatibleCandidates.first(), MatchConfidence.TITLE_ONLY)
         }
         return null
     }
@@ -174,6 +182,141 @@ class BookMatcher(
         private fun foldAscii(input: String): String {
             val decomposed = Normalizer.normalize(input, Normalizer.Form.NFD)
             return combiningMarksRegex.replace(decomposed, "")
+        }
+
+        /**
+         * Resolves which Calibre library books are already present on the Boox device,
+         * combining:
+         * 1. Books downloaded directly via the app's Library tab ([appDownloads])
+         * 2. Books present in NeoReader's local library ([booxBooks]), matched via [BookMatcher]
+         * 3. Books recorded in Calibre's USB `metadata.calibre` ([usbDeviceBooks]) whose
+         *    file exists on disk (even if never opened in NeoReader yet)
+         * 4. Books already present on disk at the app's configured download path
+         *    ([resolveExistingDownloadPath]), e.g. after app reinstall or before NeoReader scans them
+         */
+        fun resolveOnDeviceBooks(
+            calibreBooks: List<CalibreLibraryBook>,
+            libraryId: String,
+            appDownloads: List<DownloadedBookRecord>,
+            booxBooks: List<BooxBook>,
+            usbDeviceBooks: List<CalibreDeviceBook>,
+            resolveUsbFilePath: (String) -> String? = { null },
+            fileExists: (String) -> Boolean = { true },
+            resolveExistingDownloadPath: (CalibreLibraryBook) -> Pair<String, String>? = { null }
+        ): Map<Int, DownloadedBookRecord> {
+            val result = LinkedHashMap<Int, DownloadedBookRecord>()
+
+            val calibreById = calibreBooks.associateBy { it.bookId }
+            val calibreByUuid = calibreBooks
+                .mapNotNull { b -> b.uuid?.lowercase()?.trim()?.takeIf(String::isNotEmpty)?.let { it to b } }
+                .toMap()
+
+            // 1. Direct app downloads (scoped to the active library, with UUID fallback)
+            for (rec in appDownloads) {
+                val sameLibrary = libraryId.isBlank() || rec.libraryId.isBlank() || rec.libraryId == libraryId
+                if (sameLibrary) {
+                    result[rec.bookId] = rec
+                } else {
+                    val matchedByUuid = rec.uuid?.lowercase()?.trim()?.let { calibreByUuid[it] }
+                    if (matchedByUuid != null && matchedByUuid.bookId !in result) {
+                        result[matchedByUuid.bookId] = rec.copy(
+                            bookId = matchedByUuid.bookId,
+                            libraryId = libraryId
+                        )
+                    }
+                }
+            }
+
+            if (calibreBooks.isEmpty()) return result
+
+            val appAsDeviceBooks = appDownloads.map { rec ->
+                CalibreDeviceBook(
+                    applicationId = rec.bookId,
+                    uuid = rec.uuid,
+                    lpath = MetadataCalibreParser.normalizeRelativePath(rec.localPath),
+                    title = rec.title,
+                    authors = rec.authors
+                )
+            }
+            val combinedDeviceBooks = (appAsDeviceBooks + usbDeviceBooks)
+                .distinctBy { MetadataCalibreParser.normalizeRelativePath(it.lpath) }
+
+            // 2. Books already indexed by NeoReader on the Boox
+            val matcher = BookMatcher(calibreBooks, combinedDeviceBooks)
+            for (booxBook in booxBooks) {
+                if (!fileExists(booxBook.filePath)) continue
+                val matched = matcher.match(booxBook).calibreBook ?: continue
+                if (matched.bookId in result) continue
+                val ext = booxBook.filePath.substringAfterLast('.', "").uppercase().ifBlank { "EPUB" }
+                result[matched.bookId] = DownloadedBookRecord(
+                    bookId = matched.bookId,
+                    uuid = matched.uuid,
+                    libraryId = libraryId,
+                    title = matched.title,
+                    authors = matched.authors,
+                    format = ext,
+                    localPath = booxBook.filePath,
+                    downloadedAtMillis = booxBook.lastAccessMillis ?: 0L
+                )
+            }
+
+            // 3. Books sent via Calibre USB (in metadata.calibre) even if not yet opened in NeoReader
+            for (usbBook in usbDeviceBooks) {
+                val calibreBook = usbBook.uuid?.lowercase()?.trim()?.let { calibreByUuid[it] }
+                    ?: usbBook.applicationId?.let { calibreById[it] }
+                    ?: continue
+                if (calibreBook.bookId in result) continue
+                val resolvedPath = resolveUsbFilePath(usbBook.lpath) ?: continue
+                val ext = resolvedPath.substringAfterLast('.', "").uppercase().ifBlank { "EPUB" }
+                result[calibreBook.bookId] = DownloadedBookRecord(
+                    bookId = calibreBook.bookId,
+                    uuid = calibreBook.uuid,
+                    libraryId = libraryId,
+                    title = calibreBook.title,
+                    authors = calibreBook.authors,
+                    format = ext,
+                    localPath = resolvedPath,
+                    downloadedAtMillis = 0L
+                )
+            }
+
+            // 4. Books already present on disk at the configured download path
+            for (calibreBook in calibreBooks) {
+                if (calibreBook.bookId in result) continue
+                val (format, existingPath) = resolveExistingDownloadPath(calibreBook) ?: continue
+                result[calibreBook.bookId] = DownloadedBookRecord(
+                    bookId = calibreBook.bookId,
+                    uuid = calibreBook.uuid,
+                    libraryId = libraryId,
+                    title = calibreBook.title,
+                    authors = calibreBook.authors,
+                    format = format.uppercase(),
+                    localPath = existingPath,
+                    downloadedAtMillis = 0L
+                )
+            }
+
+            return result
+        }
+
+        fun resolveStorageFileForLpath(
+            storageRoot: File,
+            lpath: String,
+            extraSearchDirs: List<File> = emptyList()
+        ): String? {
+            val clean = lpath.replace('\\', '/').trim().trimStart('/')
+            if (clean.isEmpty()) return null
+            val searchDirs = buildList {
+                addAll(extraSearchDirs)
+                add(storageRoot)
+                add(File(storageRoot, "Books"))
+                add(File(storageRoot, "Documents"))
+            }.distinctBy { it.absolutePath }
+
+            return searchDirs
+                .map { dir -> File(dir, clean) }
+                .firstOrNull { it.exists() && it.isFile }
+                ?.absolutePath
         }
     }
 }

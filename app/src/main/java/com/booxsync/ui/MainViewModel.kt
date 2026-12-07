@@ -5,6 +5,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.os.Environment
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.booxsync.data.SettingsRepository
@@ -12,6 +13,7 @@ import com.booxsync.data.SyncSettings
 import com.booxsync.data.calibre.BookDownloader
 import com.booxsync.data.calibre.CalibreApiClient
 import com.booxsync.data.calibre.DownloadedBooksStore
+import com.booxsync.data.calibre.MetadataCalibreParser
 import com.booxsync.data.calibre.ServerCertificateInfo
 import com.booxsync.data.calibre.TlsPinning
 import com.booxsync.data.onyx.OnyxMetadataReader
@@ -22,6 +24,7 @@ import com.booxsync.model.CalibreLibraryBook
 import com.booxsync.model.DiagnosticsSnapshot
 import com.booxsync.model.DownloadedBookRecord
 import com.booxsync.model.SyncReport
+import com.booxsync.sync.BookMatcher
 import com.booxsync.sync.ConnectionTestResult
 import com.booxsync.sync.MissingCalibreColumnsException
 import com.booxsync.sync.SyncOrchestrator
@@ -35,6 +38,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 
 data class LibraryUiState(
     val activeLibraryId: String = "",
@@ -130,6 +134,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     _uiState.update {
                         it.copy(isLoadingLocal = false, localBooks = books, localError = null)
                     }
+                    if (_uiState.value.library.books.isNotEmpty()) {
+                        refreshDownloadedRecords()
+                    }
                 },
                 onFailure = { err ->
                     _uiState.update {
@@ -142,11 +149,79 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun refreshDownloadedRecords() {
         viewModelScope.launch(Dispatchers.IO) {
-            val map = downloadedStore.loadExisting().associateBy { it.bookId }
+            val libState = _uiState.value.library
+            val currentSettings = settingsRepository.getSettings()
+            val resolved = computeOnDeviceMap(
+                calibreBooks = libState.books,
+                libraryId = libState.activeLibraryId,
+                settings = currentSettings
+            )
             _uiState.update { state ->
-                state.copy(library = state.library.copy(downloadedByBookId = map))
+                state.copy(library = state.library.copy(downloadedByBookId = resolved))
             }
         }
+    }
+
+    private fun computeOnDeviceMap(
+        calibreBooks: List<CalibreLibraryBook>,
+        libraryId: String,
+        settings: SyncSettings
+    ): Map<Int, DownloadedBookRecord> {
+        val appDownloads = downloadedStore.loadExisting()
+        val booxBooks = onyxReader.readBooks(settings.finishedThresholdPercent)
+            .getOrElse { _uiState.value.localBooks }
+        val metaLoad = MetadataCalibreParser.loadFromDevice(
+            context = appContext,
+            customUriString = settings.metadataCalibreUri.ifBlank { null }
+        )
+        val storageRoot = runCatching { Environment.getExternalStorageDirectory() }.getOrNull()
+        val canCheckFiles = BookDownloader.hasStorageWriteAccess()
+
+        val extraSearchDirs = buildList {
+            metaLoad.sourceDescription
+                ?.takeIf { it.startsWith("/") }
+                ?.let { File(it).parentFile }
+                ?.let { add(it) }
+            val folder = settings.downloadFolder.trim().trim('/')
+            if (storageRoot != null && folder.isNotEmpty()) {
+                add(File(storageRoot, folder))
+            }
+        }
+
+        return BookMatcher.resolveOnDeviceBooks(
+            calibreBooks = calibreBooks,
+            libraryId = libraryId,
+            appDownloads = appDownloads,
+            booxBooks = booxBooks,
+            usbDeviceBooks = metaLoad.books,
+            resolveUsbFilePath = { lpath ->
+                storageRoot?.let { root ->
+                    BookMatcher.resolveStorageFileForLpath(root, lpath, extraSearchDirs)
+                }
+            },
+            fileExists = { path ->
+                if (canCheckFiles) File(path).exists() else true
+            },
+            resolveExistingDownloadPath = { book ->
+                if (storageRoot == null || !canCheckFiles) {
+                    null
+                } else {
+                    val orderedFormats = buildList {
+                        BookDownloader.chooseBestFormat(book.formats, settings.preferredFormat)?.let { add(it) }
+                        addAll(book.formats.map { it.trim().uppercase() })
+                    }.filter { it.isNotEmpty() }.distinct()
+                    orderedFormats.firstNotNullOfOrNull { fmt ->
+                        val target = BookDownloader.buildTargetFile(
+                            storageRoot = storageRoot,
+                            downloadFolder = settings.downloadFolder,
+                            book = book,
+                            format = fmt
+                        )
+                        if (target.exists() && target.isFile) fmt to target.absolutePath else null
+                    }
+                }
+            }
+        )
     }
 
     fun loadLibrary(
@@ -188,26 +263,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     val client = getOrCreateClient(currentSettings)
                     val libraryId = resolveLibraryId(client, currentSettings)
                     val effectiveQuery = buildEffectiveQuery(query, unreadOnly, currentSettings)
-                    client.searchBooks(
+                    val page = client.searchBooks(
                         libraryId = libraryId,
                         query = effectiveQuery,
                         sort = sort,
                         offset = 0,
                         limit = LIBRARY_PAGE_SIZE
                     )
+                    val onDevice = computeOnDeviceMap(page.books, page.libraryId, currentSettings)
+                    page to onDevice
                 }
             }
 
-            refreshDownloadedRecords()
-
             result.fold(
-                onSuccess = { page ->
+                onSuccess = { (page, onDevice) ->
                     _uiState.update { state ->
                         state.copy(
                             library = state.library.copy(
                                 activeLibraryId = page.libraryId,
                                 books = page.books,
                                 totalCount = page.totalCount,
+                                downloadedByBookId = onDevice,
                                 isLoading = false,
                                 error = null,
                                 hasLoadedOnce = true
@@ -245,25 +321,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     val client = getOrCreateClient(currentSettings)
                     val libraryId = lib.activeLibraryId.ifBlank { resolveLibraryId(client, currentSettings) }
                     val effectiveQuery = buildEffectiveQuery(lib.query, lib.unreadOnly, currentSettings)
-                    client.searchBooks(
+                    val page = client.searchBooks(
                         libraryId = libraryId,
                         query = effectiveQuery,
                         sort = lib.sort,
                         offset = lib.books.size,
                         limit = LIBRARY_PAGE_SIZE
                     )
+                    val merged = (lib.books + page.books).distinctBy { it.bookId }
+                    val onDevice = computeOnDeviceMap(merged, page.libraryId, currentSettings)
+                    Triple(page, merged, onDevice)
                 }
             }
 
             result.fold(
-                onSuccess = { page ->
+                onSuccess = { (page, merged, onDevice) ->
                     _uiState.update { state ->
-                        val merged = (state.library.books + page.books).distinctBy { it.bookId }
                         state.copy(
                             library = state.library.copy(
                                 activeLibraryId = page.libraryId,
                                 books = merged,
                                 totalCount = page.totalCount,
+                                downloadedByBookId = onDevice,
                                 isLoadingMore = false,
                                 error = null
                             )
@@ -460,6 +539,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             missingColumnsAlert = null,
                             localBooks = report.items.map { item -> item.booxBook }
                         )
+                    }
+                    if (_uiState.value.library.books.isNotEmpty()) {
+                        refreshDownloadedRecords()
                     }
                 },
                 onFailure = { err ->
@@ -658,6 +740,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             settingsRepository.updateSettings { it.copy(metadataCalibreUri = uri.toString()) }
             _uiState.update { it.copy(settingsSavedBanner = "Linked metadata.calibre file.") }
+            if (_uiState.value.library.books.isNotEmpty()) {
+                refreshDownloadedRecords()
+            }
         }
     }
 
@@ -665,6 +750,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             settingsRepository.updateSettings { it.copy(metadataCalibreUri = "") }
             _uiState.update { it.copy(settingsSavedBanner = "Cleared custom metadata.calibre selection (auto-detect enabled).") }
+            if (_uiState.value.library.books.isNotEmpty()) {
+                refreshDownloadedRecords()
+            }
         }
     }
 

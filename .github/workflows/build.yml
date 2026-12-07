@@ -13,16 +13,16 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Set up JDK 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           java-version: '21'
           distribution: 'temurin'
 
       - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v6
 
       - name: Run unit tests
         run: ./gradlew testDebugUnitTest
@@ -31,7 +31,7 @@ jobs:
         run: ./gradlew assembleDebug
 
       - name: Upload debug APK artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: boox-calibre-sync-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
@@ -45,16 +45,18 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
 
       - name: Set up JDK 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           java-version: '21'
           distribution: 'temurin'
 
       - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v6
 
       - name: Configure release signing (if secrets are set)
         env:
@@ -75,16 +77,64 @@ jobs:
       - name: Build release APK
         run: ./gradlew assembleRelease
 
-      - name: Prepare release asset
+      - name: Prepare release asset and notes
         run: |
+          TAG="${GITHUB_REF_NAME}"
           if [ -f app/build/outputs/apk/release/app-release.apk ]; then
-            cp app/build/outputs/apk/release/app-release.apk "boox-calibre-sync-${GITHUB_REF_NAME}.apk"
+            APK_NAME="boox-calibre-sync-${TAG}.apk"
+            cp app/build/outputs/apk/release/app-release.apk "$APK_NAME"
+            SIGNING_STATUS="Signed release APK (R8 minified)"
           else
-            cp app/build/outputs/apk/release/app-release-unsigned.apk "boox-calibre-sync-${GITHUB_REF_NAME}-unsigned.apk"
+            APK_NAME="boox-calibre-sync-${TAG}-unsigned.apk"
+            cp app/build/outputs/apk/release/app-release-unsigned.apk "$APK_NAME"
+            SIGNING_STATUS="Unsigned release APK"
           fi
 
+          APK_SIZE="$(du -h "$APK_NAME" | cut -f1)"
+          APK_SHA256="$(sha256sum "$APK_NAME" | awk '{print $1}')"
+
+          # Extract the matching section from CHANGELOG.md (accepts ## [v0.1.1] or ## [0.1.1])
+          CHANGELOG_SECTION=""
+          if [ -f CHANGELOG.md ]; then
+            TAG_NO_V="${TAG#v}"
+            CHANGELOG_SECTION="$(awk -v t1="$TAG" -v t2="$TAG_NO_V" '
+              index($0, "## [" t1 "]") == 1 || index($0, "## [" t2 "]") == 1 { found=1; next }
+              found && /^## / { exit }
+              found { print }
+            ' CHANGELOG.md | sed -e '/./,$!d')"
+          fi
+
+          {
+            if [ -n "$CHANGELOG_SECTION" ]; then
+              printf '%s\n\n' "$CHANGELOG_SECTION"
+            else
+              PREV_TAG="$(git describe --tags --abbrev=0 "${TAG}^" 2>/dev/null || true)"
+              echo "### Changes"
+              if [ -n "$PREV_TAG" ]; then
+                git log "${PREV_TAG}..${TAG}" --pretty=format:'- %s (%h)' --no-merges
+              else
+                git log "${TAG}" --pretty=format:'- %s (%h)' --no-merges
+              fi
+              printf '\n\n'
+            fi
+
+            cat <<EOF
+          ### Install or Upgrade on Onyx Boox
+          1. Download \`${APK_NAME}\` onto your Boox (or transfer via BooxDrop / USB) and tap it to install.
+          2. Upgrading from a previous signed release preserves your settings, pinned certificate, and downloaded books.
+          3. Grant **All Files Access** when prompted if you want to download books into \`/Books/Calibre\` or read USB \`metadata.calibre\`.
+          4. Requires **Android 10+ (API 29+)** and a **Calibre Content Server** on your network.
+
+          ### Release Artifact
+          | File | Size | Build | SHA-256 |
+          | --- | --- | --- | --- |
+          | \`${APK_NAME}\` | ${APK_SIZE} | ${SIGNING_STATUS} | \`${APK_SHA256}\` |
+          EOF
+          } > release-notes.md
+
       - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
+          body_path: release-notes.md
           generate_release_notes: true
           files: boox-calibre-sync-*.apk
