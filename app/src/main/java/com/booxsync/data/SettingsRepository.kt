@@ -1,0 +1,133 @@
+package com.booxsync.data
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+
+private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "boox_calibre_sync_settings")
+
+data class SyncSettings(
+    val serverUrl: String = "",
+    val username: String = "",
+    val password: String = "",
+    val libraryId: String = "",
+    val progressColumn: String = "#progress",
+    val progressColumnDatatype: String = "int",
+    val readColumn: String = "#read",
+    val readColumnDatatype: String = "bool",
+    val statusColumn: String = "",
+    val statusColumnDatatype: String = "text",
+    val lastReadColumn: String = "#last_read",
+    val finishedThresholdPercent: Int = 98,
+    val onlySyncOpenedBooks: Boolean = true,
+    val neverDowngradeReadStatus: Boolean = true,
+    val metadataCalibreUri: String = "",
+    val backgroundSyncEnabled: Boolean = false,
+    val backgroundSyncIntervalHours: Long = 6L,
+    val lastSyncTimestampMillis: Long = 0L,
+    val lastSyncSummary: String = ""
+) {
+    val isServerConfigured: Boolean
+        get() = serverUrl.isNotBlank()
+}
+
+class SettingsRepository(private val context: Context) {
+
+    private object Keys {
+        val SERVER_URL = stringPreferencesKey("server_url")
+        val USERNAME = stringPreferencesKey("username")
+        val PASSWORD = stringPreferencesKey("password")
+        val LIBRARY_ID = stringPreferencesKey("library_id")
+        val PROGRESS_COLUMN = stringPreferencesKey("progress_column")
+        val PROGRESS_COLUMN_DATATYPE = stringPreferencesKey("progress_column_datatype")
+        val READ_COLUMN = stringPreferencesKey("read_column")
+        val READ_COLUMN_DATATYPE = stringPreferencesKey("read_column_datatype")
+        val STATUS_COLUMN = stringPreferencesKey("status_column")
+        val STATUS_COLUMN_DATATYPE = stringPreferencesKey("status_column_datatype")
+        val LAST_READ_COLUMN = stringPreferencesKey("last_read_column")
+        val FINISHED_THRESHOLD = intPreferencesKey("finished_threshold")
+        val ONLY_SYNC_OPENED = booleanPreferencesKey("only_sync_opened")
+        val NEVER_DOWNGRADE_READ = booleanPreferencesKey("never_downgrade_read")
+        val METADATA_CALIBRE_URI = stringPreferencesKey("metadata_calibre_uri")
+        val BG_SYNC_ENABLED = booleanPreferencesKey("bg_sync_enabled")
+        val BG_SYNC_INTERVAL_HOURS = longPreferencesKey("bg_sync_interval_hours")
+        val LAST_SYNC_TS = longPreferencesKey("last_sync_ts")
+        val LAST_SYNC_SUMMARY = stringPreferencesKey("last_sync_summary")
+    }
+
+    val settingsFlow: Flow<SyncSettings> = context.dataStore.data.map { prefs ->
+        SyncSettings(
+            serverUrl = prefs[Keys.SERVER_URL] ?: "",
+            username = prefs[Keys.USERNAME] ?: "",
+            password = prefs[Keys.PASSWORD] ?: "",
+            libraryId = prefs[Keys.LIBRARY_ID] ?: "",
+            progressColumn = prefs[Keys.PROGRESS_COLUMN] ?: "#progress",
+            progressColumnDatatype = prefs[Keys.PROGRESS_COLUMN_DATATYPE] ?: "int",
+            readColumn = prefs[Keys.READ_COLUMN] ?: "#read",
+            readColumnDatatype = prefs[Keys.READ_COLUMN_DATATYPE] ?: "bool",
+            statusColumn = prefs[Keys.STATUS_COLUMN] ?: "",
+            statusColumnDatatype = prefs[Keys.STATUS_COLUMN_DATATYPE] ?: "text",
+            lastReadColumn = prefs[Keys.LAST_READ_COLUMN] ?: "#last_read",
+            finishedThresholdPercent = prefs[Keys.FINISHED_THRESHOLD] ?: 98,
+            onlySyncOpenedBooks = prefs[Keys.ONLY_SYNC_OPENED] ?: true,
+            neverDowngradeReadStatus = prefs[Keys.NEVER_DOWNGRADE_READ] ?: true,
+            metadataCalibreUri = prefs[Keys.METADATA_CALIBRE_URI] ?: "",
+            backgroundSyncEnabled = prefs[Keys.BG_SYNC_ENABLED] ?: false,
+            backgroundSyncIntervalHours = prefs[Keys.BG_SYNC_INTERVAL_HOURS] ?: 6L,
+            lastSyncTimestampMillis = prefs[Keys.LAST_SYNC_TS] ?: 0L,
+            lastSyncSummary = prefs[Keys.LAST_SYNC_SUMMARY] ?: ""
+        )
+    }
+
+    suspend fun getSettings(): SyncSettings = settingsFlow.first()
+
+    suspend fun updateSettings(transform: (SyncSettings) -> SyncSettings) {
+        val current = getSettings()
+        val updated = transform(current)
+        context.dataStore.edit { prefs ->
+            prefs[Keys.SERVER_URL] = updated.serverUrl.trim()
+            prefs[Keys.USERNAME] = updated.username.trim()
+            prefs[Keys.PASSWORD] = updated.password
+            prefs[Keys.LIBRARY_ID] = updated.libraryId.trim()
+            prefs[Keys.PROGRESS_COLUMN] = normalizeColumnName(updated.progressColumn)
+            prefs[Keys.PROGRESS_COLUMN_DATATYPE] = updated.progressColumnDatatype.ifBlank { "int" }
+            prefs[Keys.READ_COLUMN] = normalizeColumnName(updated.readColumn)
+            prefs[Keys.READ_COLUMN_DATATYPE] = updated.readColumnDatatype.ifBlank { "bool" }
+            prefs[Keys.STATUS_COLUMN] = normalizeColumnName(updated.statusColumn)
+            prefs[Keys.STATUS_COLUMN_DATATYPE] = updated.statusColumnDatatype.ifBlank { "text" }
+            prefs[Keys.LAST_READ_COLUMN] = normalizeColumnName(updated.lastReadColumn)
+            prefs[Keys.FINISHED_THRESHOLD] = updated.finishedThresholdPercent.coerceIn(50, 100)
+            prefs[Keys.ONLY_SYNC_OPENED] = updated.onlySyncOpenedBooks
+            prefs[Keys.NEVER_DOWNGRADE_READ] = updated.neverDowngradeReadStatus
+            prefs[Keys.METADATA_CALIBRE_URI] = updated.metadataCalibreUri
+            prefs[Keys.BG_SYNC_ENABLED] = updated.backgroundSyncEnabled
+            prefs[Keys.BG_SYNC_INTERVAL_HOURS] = updated.backgroundSyncIntervalHours.coerceIn(1L, 168L)
+            prefs[Keys.LAST_SYNC_TS] = updated.lastSyncTimestampMillis
+            prefs[Keys.LAST_SYNC_SUMMARY] = updated.lastSyncSummary
+        }
+    }
+
+    suspend fun recordLastSync(timestampMillis: Long, summary: String) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.LAST_SYNC_TS] = timestampMillis
+            prefs[Keys.LAST_SYNC_SUMMARY] = summary
+        }
+    }
+
+    companion object {
+        fun normalizeColumnName(raw: String): String {
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty()) return ""
+            return if (trimmed.startsWith("#")) trimmed else "#$trimmed"
+        }
+    }
+}

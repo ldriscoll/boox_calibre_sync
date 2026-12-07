@@ -1,0 +1,509 @@
+package com.booxsync.ui.screens
+
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.unit.dp
+import com.booxsync.data.SyncSettings
+import com.booxsync.model.CalibreColumnInfo
+import com.booxsync.ui.MainUiState
+import com.booxsync.ui.theme.EInkColors
+
+@Composable
+fun SettingsScreen(
+    settings: SyncSettings,
+    uiState: MainUiState,
+    onSave: (SyncSettings) -> Unit,
+    onTestConnection: (SyncSettings) -> Unit,
+    onPickMetadataCalibre: (Uri) -> Unit,
+    onClearMetadataCalibre: () -> Unit,
+    onDismissBanner: () -> Unit
+) {
+    val context = LocalContext.current
+
+    var serverUrl by remember(settings.serverUrl) { mutableStateOf(settings.serverUrl) }
+    var username by remember(settings.username) { mutableStateOf(settings.username) }
+    var password by remember(settings.password) { mutableStateOf(settings.password) }
+    var showPassword by remember { mutableStateOf(false) }
+    var libraryId by remember(settings.libraryId) { mutableStateOf(settings.libraryId) }
+
+    var progressColumn by remember(settings.progressColumn) { mutableStateOf(settings.progressColumn) }
+    var progressDatatype by remember(settings.progressColumnDatatype) { mutableStateOf(settings.progressColumnDatatype) }
+    var readColumn by remember(settings.readColumn) { mutableStateOf(settings.readColumn) }
+    var readDatatype by remember(settings.readColumnDatatype) { mutableStateOf(settings.readColumnDatatype) }
+    var statusColumn by remember(settings.statusColumn) { mutableStateOf(settings.statusColumn) }
+    var statusDatatype by remember(settings.statusColumnDatatype) { mutableStateOf(settings.statusColumnDatatype) }
+    var lastReadColumn by remember(settings.lastReadColumn) { mutableStateOf(settings.lastReadColumn) }
+
+    var finishedThreshold by remember(settings.finishedThresholdPercent) {
+        mutableStateOf(settings.finishedThresholdPercent.toString())
+    }
+    var onlySyncOpened by remember(settings.onlySyncOpenedBooks) { mutableStateOf(settings.onlySyncOpenedBooks) }
+    var neverDowngrade by remember(settings.neverDowngradeReadStatus) { mutableStateOf(settings.neverDowngradeReadStatus) }
+    var bgSyncEnabled by remember(settings.backgroundSyncEnabled) { mutableStateOf(settings.backgroundSyncEnabled) }
+    var bgIntervalHours by remember(settings.backgroundSyncIntervalHours) {
+        mutableStateOf(settings.backgroundSyncIntervalHours)
+    }
+
+    val documentPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) onPickMetadataCalibre(uri)
+    }
+
+    fun currentDraft(): SyncSettings = settings.copy(
+        serverUrl = serverUrl,
+        username = username,
+        password = password,
+        libraryId = libraryId,
+        progressColumn = progressColumn,
+        progressColumnDatatype = progressDatatype,
+        readColumn = readColumn,
+        readColumnDatatype = readDatatype,
+        statusColumn = statusColumn,
+        statusColumnDatatype = statusDatatype,
+        lastReadColumn = lastReadColumn,
+        finishedThresholdPercent = finishedThreshold.toIntOrNull()?.coerceIn(50, 100) ?: 98,
+        onlySyncOpenedBooks = onlySyncOpened,
+        neverDowngradeReadStatus = neverDowngrade,
+        backgroundSyncEnabled = bgSyncEnabled,
+        backgroundSyncIntervalHours = bgIntervalHours
+    )
+
+    LaunchedEffect(uiState.discoveredLibraries) {
+        if (libraryId.isBlank() && uiState.discoveredLibraries.isNotEmpty()) {
+            libraryId = uiState.discoveredLibraries.keys.first()
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(EInkColors.Background)
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        if (uiState.settingsSavedBanner != null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.5.dp, EInkColors.SuccessGreen, RoundedCornerShape(8.dp))
+                    .background(EInkColors.SuccessBg, RoundedCornerShape(8.dp))
+                    .clickable { onDismissBanner() }
+                    .padding(12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(uiState.settingsSavedBanner, color = EInkColors.SuccessGreen, fontWeight = FontWeight.SemiBold)
+                Text("Dismiss", style = MaterialTheme.typography.labelMedium, color = EInkColors.InkBlack)
+            }
+        }
+
+        // Section 1: Calibre Content Server
+        SettingsSectionCard("1. Calibre Content Server") {
+            OutlinedTextField(
+                value = serverUrl,
+                onValueChange = { serverUrl = it },
+                label = { Text("Server URL (e.g. http://192.168.1.50:8080)") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedTextField(
+                value = username,
+                onValueChange = { username = it },
+                label = { Text("Username (must have write permission)") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedTextField(
+                value = password,
+                onValueChange = { password = it },
+                label = { Text("Password") },
+                singleLine = true,
+                visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                trailingIcon = {
+                    Text(
+                        text = if (showPassword) "Hide" else "Show",
+                        style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier
+                            .clickable { showPassword = !showPassword }
+                            .padding(horizontal = 10.dp)
+                    )
+                },
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            OutlinedButton(
+                onClick = { onTestConnection(currentDraft()) },
+                enabled = !uiState.isTestingConnection && serverUrl.isNotBlank(),
+                border = BorderStroke(1.5.dp, EInkColors.Border),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+            ) {
+                Text(
+                    text = if (uiState.isTestingConnection) "Testing Connection…" else "Test Connection & Load Columns",
+                    color = EInkColors.InkBlack,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+
+            if (uiState.connectionMessage != null) {
+                val ok = uiState.connectionSuccess == true
+                Text(
+                    text = uiState.connectionMessage,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (ok) EInkColors.SuccessGreen else EInkColors.ErrorRed
+                )
+            }
+
+            OutlinedTextField(
+                value = libraryId,
+                onValueChange = { libraryId = it },
+                label = { Text("Library ID (blank = server default)") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            if (uiState.discoveredLibraries.isNotEmpty()) {
+                Text("Available libraries:", style = MaterialTheme.typography.labelMedium)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    uiState.discoveredLibraries.forEach { (id, name) ->
+                        SelectableChip(
+                            label = "$name ($id)",
+                            selected = libraryId == id,
+                            onClick = { libraryId = id }
+                        )
+                    }
+                }
+            }
+        }
+
+        // Section 2: Custom Columns
+        SettingsSectionCard("2. Calibre Custom Columns") {
+            Text(
+                text = "Leave any column blank to skip updating it. Tap 'Test Connection' above to pick from your library's columns.",
+                style = MaterialTheme.typography.bodyMedium
+            )
+
+            ColumnFieldWithSuggestions(
+                label = "Progress Column (e.g. #progress)",
+                value = progressColumn,
+                datatype = progressDatatype,
+                onValueChange = { progressColumn = it },
+                onPickSuggestion = { col ->
+                    progressColumn = col.lookupName
+                    progressDatatype = col.datatype
+                },
+                suggestions = uiState.discoveredColumns.filter { it.datatype in setOf("int", "float", "text") }
+            )
+
+            ColumnFieldWithSuggestions(
+                label = "Read Flag Column (e.g. #read)",
+                value = readColumn,
+                datatype = readDatatype,
+                onValueChange = { readColumn = it },
+                onPickSuggestion = { col ->
+                    readColumn = col.lookupName
+                    readDatatype = col.datatype
+                },
+                suggestions = uiState.discoveredColumns.filter { it.datatype in setOf("bool", "text", "enumeration") }
+            )
+
+            ColumnFieldWithSuggestions(
+                label = "Reading Status Column (optional, e.g. #reading_status)",
+                value = statusColumn,
+                datatype = statusDatatype,
+                onValueChange = { statusColumn = it },
+                onPickSuggestion = { col ->
+                    statusColumn = col.lookupName
+                    statusDatatype = col.datatype
+                },
+                suggestions = uiState.discoveredColumns.filter { it.datatype in setOf("text", "enumeration") }
+            )
+
+            ColumnFieldWithSuggestions(
+                label = "Last Read Date Column (optional, e.g. #last_read)",
+                value = lastReadColumn,
+                datatype = "datetime",
+                onValueChange = { lastReadColumn = it },
+                onPickSuggestion = { col -> lastReadColumn = col.lookupName },
+                suggestions = uiState.discoveredColumns.filter { it.datatype == "datetime" }
+            )
+        }
+
+        // Section 3: Matching & metadata.calibre
+        SettingsSectionCard("3. USB metadata.calibre Matching") {
+            Text(
+                text = "When you send books via Calibre USB, Calibre writes metadata.calibre to your Boox storage for exact 1-to-1 book matching.",
+                style = MaterialTheme.typography.bodyMedium
+            )
+            val hasAllFiles = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                Environment.isExternalStorageManager()
+            } else {
+                true
+            }
+            Text(
+                text = when {
+                    settings.metadataCalibreUri.isNotBlank() -> "Linked file: ${settings.metadataCalibreUri}"
+                    hasAllFiles -> "Auto-detect enabled (All Files Access granted)."
+                    else -> "Pick metadata.calibre manually or grant All Files Access for automatic detection."
+                },
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = { documentPicker.launch(arrayOf("*/*")) },
+                    border = BorderStroke(1.5.dp, EInkColors.Border),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("Pick metadata.calibre", color = EInkColors.InkBlack)
+                }
+                if (settings.metadataCalibreUri.isNotBlank()) {
+                    OutlinedButton(
+                        onClick = onClearMetadataCalibre,
+                        border = BorderStroke(1.dp, EInkColors.BorderLight)
+                    ) {
+                        Text("Reset", color = EInkColors.InkBlack)
+                    }
+                }
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !hasAllFiles) {
+                OutlinedButton(
+                    onClick = {
+                        val intent = Intent(
+                            Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                            Uri.parse("package:${context.packageName}")
+                        )
+                        runCatching { context.startActivity(intent) }
+                    },
+                    border = BorderStroke(1.dp, EInkColors.BorderLight),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Grant All Files Access (Auto-Detect)", color = EInkColors.InkBlack)
+                }
+            }
+        }
+
+        // Section 4: Sync Rules & Background Sync
+        SettingsSectionCard("4. Sync Behavior & Background Sync") {
+            OutlinedTextField(
+                value = finishedThreshold,
+                onValueChange = { value -> finishedThreshold = value.filter(Char::isDigit).take(3) },
+                label = { Text("Mark as Finished at % (default 98)") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            ToggleRow(
+                title = "Only sync opened books",
+                subtitle = "Skip 0% unread books so you don't overwrite manually tracked books in Calibre.",
+                checked = onlySyncOpened,
+                onCheckedChange = { onlySyncOpened = it }
+            )
+
+            ToggleRow(
+                title = "Never downgrade already-Read books",
+                subtitle = "If Calibre already marks a book as Read, keep it Read even if NeoReader was reset.",
+                checked = neverDowngrade,
+                onCheckedChange = { neverDowngrade = it }
+            )
+
+            ToggleRow(
+                title = "Periodic background sync (Wi-Fi only)",
+                subtitle = "Runs quietly in the background when connected to Wi-Fi and battery is not low.",
+                checked = bgSyncEnabled,
+                onCheckedChange = { bgSyncEnabled = it }
+            )
+
+            if (bgSyncEnabled) {
+                Text("Background sync interval:", style = MaterialTheme.typography.labelMedium)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(1L, 3L, 6L, 12L, 24L).forEach { hours ->
+                        SelectableChip(
+                            label = "Every ${hours}h",
+                            selected = bgIntervalHours == hours,
+                            onClick = { bgIntervalHours = hours }
+                        )
+                    }
+                }
+            }
+        }
+
+        Button(
+            onClick = { onSave(currentDraft()) },
+            colors = ButtonDefaults.buttonColors(
+                containerColor = EInkColors.AccentNavy,
+                contentColor = Color.White
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(52.dp)
+        ) {
+            Text("Save Settings", fontWeight = FontWeight.Bold)
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+    }
+}
+
+@Composable
+private fun SettingsSectionCard(
+    title: String,
+    content: @Composable () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.5.dp, EInkColors.Border, RoundedCornerShape(8.dp))
+            .background(EInkColors.Surface, RoundedCornerShape(8.dp))
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Text(title, style = MaterialTheme.typography.titleMedium)
+        content()
+    }
+}
+
+@Composable
+private fun ColumnFieldWithSuggestions(
+    label: String,
+    value: String,
+    datatype: String,
+    onValueChange: (String) -> Unit,
+    onPickSuggestion: (CalibreColumnInfo) -> Unit,
+    suggestions: List<CalibreColumnInfo>
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        OutlinedTextField(
+            value = value,
+            onValueChange = onValueChange,
+            label = { Text("$label [$datatype]") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+        if (suggestions.isNotEmpty()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                suggestions.forEach { col ->
+                    SelectableChip(
+                        label = "${col.lookupName} (${col.datatype})",
+                        selected = value.equals(col.lookupName, ignoreCase = true),
+                        onClick = { onPickSuggestion(col) }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ToggleRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
+            Text(subtitle, style = MaterialTheme.typography.bodyMedium)
+        }
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+
+@Composable
+private fun SelectableChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .border(
+                width = if (selected) 2.dp else 1.dp,
+                color = if (selected) EInkColors.InkBlack else EInkColors.BorderLight,
+                shape = RoundedCornerShape(6.dp)
+            )
+            .background(
+                color = if (selected) EInkColors.InkBlack else EInkColors.Surface,
+                shape = RoundedCornerShape(6.dp)
+            )
+            .clickable { onClick() }
+            .padding(horizontal = 10.dp, vertical = 6.dp)
+    ) {
+        Text(
+            text = label,
+            color = if (selected) Color.White else EInkColors.InkBlack,
+            style = MaterialTheme.typography.labelMedium
+        )
+    }
+}

@@ -1,0 +1,211 @@
+package com.booxsync.ui.screens
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.booxsync.model.DiagnosticsSnapshot
+import com.booxsync.ui.MainUiState
+import com.booxsync.ui.theme.EInkColors
+
+@Composable
+fun DiagnosticsScreen(
+    uiState: MainUiState,
+    onRunDiagnostics: () -> Unit,
+    onFormatReport: (DiagnosticsSnapshot) -> String
+) {
+    val context = LocalContext.current
+    var copiedNotice by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        if (uiState.diagnostics == null) {
+            onRunDiagnostics()
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(EInkColors.Background)
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        // Card 1: Live NeoReader ContentProvider Inspector
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(1.5.dp, EInkColors.Border, RoundedCornerShape(8.dp))
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text("NeoReader Provider Inspector", style = MaterialTheme.typography.titleMedium)
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Button(
+                    onClick = {
+                        copiedNotice = false
+                        onRunDiagnostics()
+                    },
+                    enabled = !uiState.isLoadingDiagnostics,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = EInkColors.AccentNavy,
+                        contentColor = Color.White
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(44.dp)
+                ) {
+                    Text(if (uiState.isLoadingDiagnostics) "Inspecting…" else "Re-inspect")
+                }
+
+                uiState.diagnostics?.let { snap ->
+                    OutlinedButton(
+                        onClick = {
+                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            clipboard.setPrimaryClip(ClipData.newPlainText("Boox Sync Diagnostics", onFormatReport(snap)))
+                            copiedNotice = true
+                        },
+                        border = BorderStroke(1.5.dp, EInkColors.Border),
+                        modifier = Modifier.height(44.dp)
+                    ) {
+                        Text(if (copiedNotice) "Copied!" else "Copy Report", color = EInkColors.InkBlack)
+                    }
+                }
+            }
+
+            uiState.diagnostics?.let { snap ->
+                Text(
+                    text = "Provider: ${if (snap.providerReachable) "Reachable (${snap.totalRowCount} rows)" else "Unreachable"}",
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (snap.providerReachable) EInkColors.SuccessGreen else EInkColors.ErrorRed
+                )
+                if (snap.providerError != null) {
+                    Text(snap.providerError, color = EInkColors.ErrorRed, style = MaterialTheme.typography.bodyMedium)
+                }
+                if (snap.columns.isNotEmpty()) {
+                    Text(
+                        text = "Columns: ${snap.columns.joinToString(", ")}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 12.sp
+                    )
+                }
+
+                HorizontalDivider(color = EInkColors.BorderLight)
+
+                Text(
+                    text = "metadata.calibre: ${snap.metadataCalibreSource ?: "Not found"} (${snap.metadataCalibreCount} books)",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium
+                )
+                if (snap.metadataCalibreError != null) {
+                    Text(snap.metadataCalibreError, color = EInkColors.WarningAmber, style = MaterialTheme.typography.bodyMedium)
+                }
+
+                if (snap.sampleRows.isNotEmpty()) {
+                    HorizontalDivider(color = EInkColors.BorderLight)
+                    Text("Sample Rows (first ${snap.sampleRows.size}):", style = MaterialTheme.typography.labelMedium)
+                    snap.sampleRows.forEachIndexed { index, row ->
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .border(1.dp, EInkColors.BorderLight, RoundedCornerShape(6.dp))
+                                .background(EInkColors.SurfaceMuted, RoundedCornerShape(6.dp))
+                                .padding(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text("Row ${index + 1}", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            row.forEach { (k, v) ->
+                                Text(
+                                    text = "$k: $v",
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 11.sp,
+                                    lineHeight = 14.sp
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Card 2: Calibre Desktop Quick Setup Guide
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(1.5.dp, EInkColors.Border, RoundedCornerShape(8.dp))
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text("Calibre Desktop Setup Guide", style = MaterialTheme.typography.titleMedium)
+
+            SetupStep(
+                number = "1",
+                title = "Create Custom Columns in Calibre",
+                body = "Go to Preferences → Add your own columns:\n" +
+                    "• Lookup name: progress | Heading: Progress | Type: Integers (or Floating point)\n" +
+                    "• Lookup name: read | Heading: Read | Type: Yes/No\n" +
+                    "• Lookup name: last_read | Heading: Last Read | Type: Date (optional)\n" +
+                    "Restart Calibre after creating columns."
+            )
+            SetupStep(
+                number = "2",
+                title = "Enable Calibre Content Server with Write Access",
+                body = "Go to Preferences → Sharing over the net:\n" +
+                    "• Check 'Require username and password to access the Content server'\n" +
+                    "• Open the 'User accounts' tab → Add a user → Check 'Allow making changes (write)'\n" +
+                    "• Click 'Start server' (or enable 'Run server automatically when calibre starts')."
+            )
+            SetupStep(
+                number = "3",
+                title = "Connect from Your Boox Go Color 7",
+                body = "Find your computer's local IP (shown in Calibre → Connect/share, e.g. http://192.168.1.50:8080). " +
+                    "Enter it in Settings, enter your Calibre user credentials, and tap 'Test Connection & Load Columns'."
+            )
+        }
+    }
+}
+
+@Composable
+private fun SetupStep(number: String, title: String, body: String) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text("$number. $title", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold)
+        Text(body, style = MaterialTheme.typography.bodyMedium)
+    }
+}
