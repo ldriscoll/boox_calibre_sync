@@ -183,11 +183,12 @@ fun DiagnosticsScreen(
             SetupStep(
                 number = "1",
                 title = "Create Custom Columns in Calibre",
-                body = "Go to Preferences → Add your own columns:\n" +
-                    "• Lookup name: progress | Heading: Progress | Type: Integers (or Floating point)\n" +
-                    "• Lookup name: read | Heading: Read | Type: Yes/No\n" +
-                    "• Lookup name: last_read | Heading: Last Read | Type: Date (optional)\n" +
-                    "Restart Calibre after creating columns."
+                body = "Calibre has no built-in reading progress columns, so you need custom columns. Any lookup names work (e.g. progress, percentread, read_progress, read, last_read, lastread) — just pick yours in Settings.\n" +
+                    "Go to Preferences → Add your own columns:\n" +
+                    "• Lookup name: progress (or percentread / read_progress) | Type: Integers (0–100, optional format {0:d}%)\n" +
+                    "• Lookup name: read | Type: Yes/No\n" +
+                    "• Lookup name: last_read (or lastread) | Type: Date (optional)\n" +
+                    "Click Apply and RESTART Calibre so the Content Server loads the new columns."
             )
             SetupStep(
                 number = "2",
@@ -199,9 +200,10 @@ fun DiagnosticsScreen(
             )
             SetupStep(
                 number = "3",
-                title = "Connect from Your Boox Go Color 7",
-                body = "Find your computer's local IP (shown in Calibre → Connect/share, e.g. http://192.168.1.50:8080). " +
-                    "Enter it in Settings, enter your Calibre user credentials, and tap 'Test Connection & Load Columns'."
+                title = "Connect & Map Columns on Your Boox",
+                body = "Enter your server URL (http:// or https://, e.g. https://192.168.1.50:8080) and credentials in Settings, then tap 'Test Connection & Load Columns'.\n" +
+                    "• If using a self-signed HTTPS cert, review its SHA-256 fingerprint and tap 'Trust & Pin'.\n" +
+                    "• Tap the discovered column chips to map your exact Calibre columns (leave unused ones blank) and tap 'Save Settings'."
             )
         }
     }

@@ -15,23 +15,28 @@ An e-ink optimized Android app built for the **Onyx Boox Go Color 7** (and other
 ## Step 1: Set Up Calibre Desktop
 
 ### 1. Create custom columns in Calibre
-Open Calibre on your computer → **Preferences → Add your own columns** → **Add custom column**:
+Calibre does **not** have built-in reading-progress or read-status columns, so every e-reader sync tool (Kobo Utilities, KOReader Sync, Boox Calibre Sync, etc.) stores these in user-created custom columns.
 
-| Purpose | Lookup name | Column heading | Column type |
-| --- | --- | --- | --- |
-| Reading progress % | `progress` | `Progress` | `Integers` (or `Floating point numbers`) |
-| Read / Finished flag | `read` | `Read` | `Yes/No` |
-| Last read date *(optional)* | `last_read` | `Last Read` | `Date` |
-| Reading status *(optional)* | `reading_status` | `Status` | `Text, but with a fixed set of permitted values` (`Unread,Reading,Finished`) |
+**Any column names work** — if you already have columns like `#percentread`, `#read_progress`, `#lastread`, or `#read`, you do not need to rename them. Just tap **Test Connection & Load Columns** in the app's **Settings** tab to select your existing columns from clickable chips (and leave any column you don't want blank).
 
-Restart Calibre after creating the columns. *(You can use any existing custom column names—the app lets you pick them directly from your library.)*
+If you're creating them fresh, open Calibre on your computer → **Preferences → Add your own columns** → **Add custom column**:
+
+| Purpose | Suggested lookup name *(any name works)* | Column heading | Column type | Notes |
+| --- | --- | --- | --- | --- |
+| Reading progress % | `progress` *(or `percentread` / `read_progress`)* | `Progress` | `Integers` *(or `Floating point numbers`)* | Stores `0`–`100` (optional display format `{0:d}%`) |
+| Read / Finished flag | `read` | `Read` | `Yes/No` | Checked when finished |
+| Last read date *(optional)* | `last_read` *(or `lastread`)* | `Last Read` | `Date` | Leave blank in Settings if unused |
+| Reading status *(optional)* | `reading_status` | `Status` | `Text, with fixed permitted values` (`Unread,Reading,Finished`) | Leave blank in Settings if unused |
+
+> **Important:** Click **Apply** and **restart Calibre** after creating custom columns so the Content Server loads them (otherwise syncing to a missing column will fail).
 
 ### 2. Enable Calibre Content Server with write access
 1. In Calibre Desktop, go to **Preferences → Sharing over the net**.
 2. Check **Require username and password to access the Content server**.
 3. Open the **User accounts** tab → click **Add user**, pick a username/password, and **check "Allow making changes (write)"** (required so `/cdb/set-fields` is allowed).
-4. Return to the **Main** tab and click **Start server** (optionally check **Run server automatically when calibre starts**).
-5. Note your server address shown in **Connect/share** (for example, `http://192.168.1.50:8080`).
+4. *(Optional HTTPS)* If you configure SSL/TLS with a self-signed certificate in Calibre's **Advanced** tab, the app supports **SHA-256 certificate pinning** — tap **Test Connection & Load Columns** (or **Inspect & Pin Self-Signed HTTPS Cert**) in Settings to verify the fingerprint and trust only your server's certificate.
+5. Return to the **Main** tab and click **Start server** (optionally check **Run server automatically when calibre starts**).
+6. Note your server address shown in **Connect/share** (for example, `https://192.168.1.50:8080` or `http://192.168.1.50:8080`).
 
 ---
 
