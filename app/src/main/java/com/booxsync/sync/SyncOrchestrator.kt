@@ -99,6 +99,15 @@ class SyncOrchestrator(
                 )
                 val libInfo = client.getLibraryInfo()
                 val libraryId = settings.libraryId.ifBlank { libInfo.defaultLibraryId }
+
+                // 3b. Verify configured custom columns exist in Calibre and resolve their exact datatypes
+                val availableColumns = client.getCustomColumns(libraryId)
+                val effectiveSettings = validateAndResolveColumns(
+                    settings = settings,
+                    libraryId = libraryId,
+                    availableColumns = availableColumns
+                )
+
                 val calibreBooks = client.fetchAllBooks(libraryId)
 
                 // 4. Match & compute diffs
@@ -112,7 +121,7 @@ class SyncOrchestrator(
 
                 for (booxBook in booxBooks) {
                     val matchResult = matcher.match(booxBook)
-                    val planItem = SyncDiffEngine.buildPlanItem(booxBook, matchResult, settings)
+                    val planItem = SyncDiffEngine.buildPlanItem(booxBook, matchResult, effectiveSettings)
 
                     if (!dryRun && planItem.action == SyncAction.UPDATE && planItem.matchedCalibreBook != null) {
                         val updateResult = runCatching {
@@ -173,4 +182,50 @@ class SyncOrchestrator(
                 report
             }
         }
+
+    companion object {
+        internal fun validateAndResolveColumns(
+            settings: SyncSettings,
+            libraryId: String,
+            availableColumns: List<CalibreColumnInfo>
+        ): SyncSettings {
+            val byLookup = availableColumns.associateBy { it.lookupName.lowercase() }
+
+            val configured = listOf(
+                SettingsRepository.normalizeColumnName(settings.progressColumn),
+                SettingsRepository.normalizeColumnName(settings.readColumn),
+                SettingsRepository.normalizeColumnName(settings.statusColumn),
+                SettingsRepository.normalizeColumnName(settings.lastReadColumn)
+            ).filter { it.isNotEmpty() }
+
+            require(configured.isNotEmpty()) {
+                "No Calibre custom columns are configured. Set at least one column (e.g. #progress or #read) in Settings."
+            }
+
+            val missing = configured.filter { it.lowercase() !in byLookup }
+            if (missing.isNotEmpty()) {
+                val availableStr = if (availableColumns.isEmpty()) {
+                    "(none)"
+                } else {
+                    availableColumns.joinToString(", ") { "${it.lookupName} (${it.datatype})" }
+                }
+                throw IllegalStateException(
+                    "Custom column(s) not found in Calibre library '$libraryId': ${missing.joinToString(", ")}.\n" +
+                        "Available custom columns: $availableStr.\n\n" +
+                        "Create these columns in Calibre (Preferences → Add your own columns, then restart Calibre) " +
+                        "or update/clear them in Settings → Calibre Custom Columns."
+                )
+            }
+
+            val progressMeta = byLookup[SettingsRepository.normalizeColumnName(settings.progressColumn).lowercase()]
+            val readMeta = byLookup[SettingsRepository.normalizeColumnName(settings.readColumn).lowercase()]
+            val statusMeta = byLookup[SettingsRepository.normalizeColumnName(settings.statusColumn).lowercase()]
+
+            return settings.copy(
+                progressColumnDatatype = progressMeta?.datatype ?: settings.progressColumnDatatype,
+                readColumnDatatype = readMeta?.datatype ?: settings.readColumnDatatype,
+                statusColumnDatatype = statusMeta?.datatype ?: settings.statusColumnDatatype
+            )
+        }
+    }
 }

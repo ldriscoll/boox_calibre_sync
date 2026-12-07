@@ -2,6 +2,7 @@ package com.booxsync.sync
 
 import com.booxsync.data.SyncSettings
 import com.booxsync.model.BooxBook
+import com.booxsync.model.CalibreColumnInfo
 import com.booxsync.model.CalibreLibraryBook
 import com.booxsync.model.MatchConfidence
 import com.booxsync.model.ReadingStatus
@@ -133,5 +134,25 @@ class SyncDiffEngineTest {
             defaultSettings
         )
         assertEquals(SyncAction.UNCHANGED, plan.action)
+    }
+
+    @Test
+    fun validatesMissingColumnsAndResolvesServerDatatypes() {
+        val available = listOf(
+            CalibreColumnInfo("#progress", "Progress", "float"),
+            CalibreColumnInfo("#read", "Read", "bool")
+        )
+        val settingsWithMissing = defaultSettings.copy(lastReadColumn = "#last_read")
+        var errorMsg: String? = null
+        try {
+            SyncOrchestrator.validateAndResolveColumns(settingsWithMissing, "Calibre_Library", available)
+        } catch (e: IllegalStateException) {
+            errorMsg = e.message
+        }
+        assertTrue(errorMsg != null && errorMsg.contains("#last_read"))
+
+        val validSettings = defaultSettings.copy(lastReadColumn = "", progressColumnDatatype = "int")
+        val resolved = SyncOrchestrator.validateAndResolveColumns(validSettings, "Calibre_Library", available)
+        assertEquals("float", resolved.progressColumnDatatype)
     }
 }

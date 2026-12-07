@@ -311,6 +311,23 @@ fun SettingsScreen(
                 style = MaterialTheme.typography.bodyMedium
             )
 
+            if (uiState.connectionSuccess == true) {
+                val availableLookups = uiState.discoveredColumns.map { it.lookupName.lowercase() }.toSet()
+                val configuredCols = listOf(progressColumn, readColumn, statusColumn, lastReadColumn)
+                    .map { com.booxsync.data.SettingsRepository.normalizeColumnName(it) }
+                    .filter { it.isNotEmpty() }
+                val missingCols = configuredCols.filter { it.lowercase() !in availableLookups }
+                if (missingCols.isNotEmpty()) {
+                    Text(
+                        text = "Not found in Calibre: ${missingCols.joinToString(", ")}. " +
+                            "Create them in Calibre (Preferences → Add your own columns, then restart Calibre) or leave blank to skip.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = EInkColors.ErrorRed,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+
             ColumnFieldWithSuggestions(
                 label = "Progress Column (e.g. #progress)",
                 value = progressColumn,

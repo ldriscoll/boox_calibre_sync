@@ -390,6 +390,7 @@ class CalibreApiClient(
                 401 -> "Authentication failed (401). Check your Calibre Content Server username and password."
                 403 -> "Write permission denied (403). In Calibre → Preferences → Sharing over the net → User accounts, make sure this user has 'Allow making changes (write)' enabled."
                 404 -> "Endpoint or library not found (404): ${request.url.encodedPath}"
+                500 -> "Calibre server error (500): check that all configured custom columns exist in Calibre and match their column types."
                 else -> "Calibre server returned HTTP ${response.code}: ${bodyString.take(200)}"
             }
             throw CalibreApiException(hint, httpCode = response.code)
