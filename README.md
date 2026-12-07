@@ -2,6 +2,18 @@
 
 An e-ink optimized Android app built for the **Onyx Boox Go Color 7** (and other modern Boox e-readers) that reads your **NeoReader** reading progress and finished status and syncs them directly back to your **Calibre** library over Wi-Fi.
 
+## Screenshots
+
+| Sync Progress to Calibre | Browse & Download Calibre Library |
+| :---: | :---: |
+| ![Sync tab showing NeoReader reading progress and Calibre updates](docs/screenshots/sync.png) | ![Library tab showing on-device books, covers, and EPUB downloads](docs/screenshots/library.png) |
+| **Sync** — Preview or push NeoReader progress, finished status, and exact `metadata.calibre` matches back to Calibre. | **Library** — Search, sort, and filter your Calibre library with cover thumbnails, **On Boox / Open in NeoReader** detection, and Wi-Fi EPUB downloads. |
+
+| Server & Column Settings | Diagnostics & Setup Guide |
+| :---: | :---: |
+| ![Settings tab showing HTTPS certificate pinning and library discovery](docs/screenshots/settings.png) | ![Diagnostics tab showing live NeoReader provider inspection and setup guide](docs/screenshots/diagnostics.png) |
+| **Settings** — Connect over HTTP/HTTPS with TOFU SHA-256 certificate pinning and tap-to-map custom Calibre columns. | **Diagnostics** — Inspect NeoReader's live `ContentProvider` rows, `metadata.calibre` status, and built-in Calibre setup instructions. |
+
 ## How It Works
 
 1. **Browse & download books directly over Wi-Fi:** Use the **Library** tab to search, sort, and filter your Calibre library (with color cover thumbnails on the Boox Go Color 7), download `EPUB` (or other formats) straight into `/Books/Calibre/`, and open them directly in NeoReader.
