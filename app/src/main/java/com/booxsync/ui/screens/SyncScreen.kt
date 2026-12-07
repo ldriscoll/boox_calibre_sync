@@ -45,6 +45,8 @@ import com.booxsync.model.SyncAction
 import com.booxsync.model.SyncPlanItem
 import com.booxsync.ui.MainUiState
 import com.booxsync.ui.theme.EInkColors
+import com.booxsync.ui.theme.eInkOutlinedButtonColors
+import com.booxsync.ui.theme.eInkPrimaryButtonColors
 import java.text.DateFormat
 import java.util.Date
 import kotlin.math.roundToInt
@@ -212,10 +214,11 @@ private fun StatusHeaderCard(
             )
             OutlinedButton(
                 onClick = onOpenSettings,
+                colors = eInkOutlinedButtonColors(),
                 border = BorderStroke(1.5.dp, EInkColors.Border),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Text("Configure Calibre Server")
+                Text("Configure Calibre Server", color = EInkColors.InkBlack, fontWeight = FontWeight.SemiBold)
             }
         } else {
             Text(
@@ -248,36 +251,48 @@ private fun StatusHeaderCard(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            val syncEnabled = !uiState.isSyncing && settings.isServerConfigured
             Button(
                 onClick = onSyncNow,
-                enabled = !uiState.isSyncing && settings.isServerConfigured,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = EInkColors.AccentNavy,
-                    contentColor = Color.White
-                ),
+                enabled = syncEnabled,
+                colors = eInkPrimaryButtonColors(),
                 modifier = Modifier
                     .weight(1f)
                     .height(48.dp)
             ) {
-                Text("Sync Now", fontWeight = FontWeight.Bold)
+                Text(
+                    text = "Sync Now",
+                    color = if (syncEnabled) Color.White else EInkColors.DisabledText,
+                    fontWeight = FontWeight.Bold
+                )
             }
             OutlinedButton(
                 onClick = onPreviewSync,
-                enabled = !uiState.isSyncing && settings.isServerConfigured,
-                border = BorderStroke(1.5.dp, EInkColors.Border),
+                enabled = syncEnabled,
+                colors = eInkOutlinedButtonColors(),
+                border = BorderStroke(1.5.dp, if (syncEnabled) EInkColors.Border else EInkColors.BorderLight),
                 modifier = Modifier
                     .weight(1f)
                     .height(48.dp)
             ) {
-                Text("Preview", color = EInkColors.InkBlack, fontWeight = FontWeight.SemiBold)
+                Text(
+                    text = "Preview",
+                    color = if (syncEnabled) EInkColors.InkBlack else EInkColors.DisabledText,
+                    fontWeight = FontWeight.SemiBold
+                )
             }
+            val reloadEnabled = !uiState.isLoadingLocal && !uiState.isSyncing
             OutlinedButton(
                 onClick = onRefreshLocal,
-                enabled = !uiState.isLoadingLocal && !uiState.isSyncing,
+                enabled = reloadEnabled,
+                colors = eInkOutlinedButtonColors(),
                 border = BorderStroke(1.dp, EInkColors.BorderLight),
                 modifier = Modifier.height(48.dp)
             ) {
-                Text("Reload", color = EInkColors.InkBlack)
+                Text(
+                    text = "Reload",
+                    color = if (reloadEnabled) EInkColors.InkBlack else EInkColors.DisabledText
+                )
             }
         }
     }

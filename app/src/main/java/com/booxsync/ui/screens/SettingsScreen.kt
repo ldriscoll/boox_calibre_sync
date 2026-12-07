@@ -51,6 +51,8 @@ import com.booxsync.data.SyncSettings
 import com.booxsync.model.CalibreColumnInfo
 import com.booxsync.ui.MainUiState
 import com.booxsync.ui.theme.EInkColors
+import com.booxsync.ui.theme.eInkOutlinedButtonColors
+import com.booxsync.ui.theme.eInkPrimaryButtonColors
 
 @Composable
 fun SettingsScreen(
@@ -177,17 +179,19 @@ fun SettingsScreen(
                 modifier = Modifier.fillMaxWidth()
             )
 
+            val testEnabled = !uiState.isTestingConnection && serverUrl.isNotBlank()
             OutlinedButton(
                 onClick = { onTestConnection(currentDraft()) },
-                enabled = !uiState.isTestingConnection && serverUrl.isNotBlank(),
-                border = BorderStroke(1.5.dp, EInkColors.Border),
+                enabled = testEnabled,
+                colors = eInkOutlinedButtonColors(),
+                border = BorderStroke(1.5.dp, if (testEnabled) EInkColors.Border else EInkColors.BorderLight),
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(48.dp)
             ) {
                 Text(
                     text = if (uiState.isTestingConnection) "Testing Connection…" else "Test Connection & Load Columns",
-                    color = EInkColors.InkBlack,
+                    color = if (testEnabled) EInkColors.InkBlack else EInkColors.DisabledText,
                     fontWeight = FontWeight.SemiBold
                 )
             }
@@ -391,15 +395,12 @@ fun SettingsScreen(
 
         Button(
             onClick = { onSave(currentDraft()) },
-            colors = ButtonDefaults.buttonColors(
-                containerColor = EInkColors.AccentNavy,
-                contentColor = Color.White
-            ),
+            colors = eInkPrimaryButtonColors(),
             modifier = Modifier
                 .fillMaxWidth()
                 .height(52.dp)
         ) {
-            Text("Save Settings", fontWeight = FontWeight.Bold)
+            Text("Save Settings", color = Color.White, fontWeight = FontWeight.Bold)
         }
 
         Spacer(modifier = Modifier.height(16.dp))

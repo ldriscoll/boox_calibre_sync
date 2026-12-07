@@ -38,6 +38,8 @@ import androidx.compose.ui.unit.sp
 import com.booxsync.model.DiagnosticsSnapshot
 import com.booxsync.ui.MainUiState
 import com.booxsync.ui.theme.EInkColors
+import com.booxsync.ui.theme.eInkOutlinedButtonColors
+import com.booxsync.ui.theme.eInkPrimaryButtonColors
 
 @Composable
 fun DiagnosticsScreen(
@@ -76,21 +78,23 @@ fun DiagnosticsScreen(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                val inspectEnabled = !uiState.isLoadingDiagnostics
                 Button(
                     onClick = {
                         copiedNotice = false
                         onRunDiagnostics()
                     },
-                    enabled = !uiState.isLoadingDiagnostics,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = EInkColors.AccentNavy,
-                        contentColor = Color.White
-                    ),
+                    enabled = inspectEnabled,
+                    colors = eInkPrimaryButtonColors(),
                     modifier = Modifier
                         .weight(1f)
                         .height(44.dp)
                 ) {
-                    Text(if (uiState.isLoadingDiagnostics) "Inspecting…" else "Re-inspect")
+                    Text(
+                        text = if (uiState.isLoadingDiagnostics) "Inspecting…" else "Re-inspect",
+                        color = if (inspectEnabled) Color.White else EInkColors.DisabledText,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
 
                 uiState.diagnostics?.let { snap ->
@@ -100,6 +104,7 @@ fun DiagnosticsScreen(
                             clipboard.setPrimaryClip(ClipData.newPlainText("Boox Sync Diagnostics", onFormatReport(snap)))
                             copiedNotice = true
                         },
+                        colors = eInkOutlinedButtonColors(),
                         border = BorderStroke(1.5.dp, EInkColors.Border),
                         modifier = Modifier.height(44.dp)
                     ) {
