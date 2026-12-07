@@ -29,13 +29,20 @@ If you're creating them fresh, open Calibre on your computer → **Preferences �
 | Reading status *(optional)* | `reading_status` | `Status` | `Text, with fixed permitted values` (`Unread,Reading,Finished`) | Leave blank in Settings if unused |
 
 > **Important:** Click **Apply** and **restart Calibre** after creating custom columns so the Content Server loads them (otherwise syncing to a missing column will fail).
->
-> **CLI shortcut (while Calibre Desktop is closed):** Calibre does not allow creating custom columns remotely over the Content Server API (`add_custom_column` is marked `no_remote = True` in Calibre), but you can create all three locally in one shot with `calibredb`:
-> ```bash
-> calibredb add_custom_column --display '{"number_format": "{0:d}%"}' progress "Progress" int
-> calibredb add_custom_column read "Read" bool
-> calibredb add_custom_column last_read "Last Read" datetime
-> ```
+
+#### CLI shortcut (`calibredb`)
+Calibre does not allow creating custom columns remotely over the Content Server API (`add_custom_column` is marked `no_remote = True` in Calibre), but while **Calibre Desktop is closed** you can create them locally in one shot:
+
+```bash
+calibredb add_custom_column --display '{"number_format": "{0:d}%"}' progress "Progress" int
+calibredb add_custom_column read "Read" bool
+calibredb add_custom_column last_read "Last Read" datetime
+
+# Optional: reading status enumeration column
+calibredb add_custom_column --display '{"enum_values": ["Unread", "Reading", "Finished"]}' reading_status "Status" enumeration
+```
+
+*(If your library isn't at Calibre's default path, add `--with-library "/path/to/Calibre Library"` to each command. Then reopen Calibre and start the Content Server.)*
 
 ### 2. Enable Calibre Content Server with write access
 1. In Calibre Desktop, go to **Preferences → Sharing over the net**.

@@ -184,10 +184,14 @@ fun DiagnosticsScreen(
                 number = "1",
                 title = "Create Custom Columns in Calibre",
                 body = "Calibre has no built-in reading progress columns, so you need custom columns. Any lookup names work (e.g. progress, percentread, read_progress, read, last_read, lastread) — just pick yours in Settings.\n" +
-                    "Go to Preferences → Add your own columns:\n" +
-                    "• Lookup name: progress (or percentread / read_progress) | Type: Integers (0–100, optional format {0:d}%)\n" +
-                    "• Lookup name: read | Type: Yes/No\n" +
-                    "• Lookup name: last_read (or lastread) | Type: Date (optional)\n" +
+                    "GUI: Preferences → Add your own columns:\n" +
+                    "• progress (or percentread / read_progress) | Type: Integers (0–100, optional format {0:d}%)\n" +
+                    "• read | Type: Yes/No\n" +
+                    "• last_read (or lastread) | Type: Date (optional)\n" +
+                    "CLI shortcut (while Calibre Desktop is closed):\n" +
+                    "  calibredb add_custom_column --display '{\"number_format\": \"{0:d}%\"}' progress \"Progress\" int\n" +
+                    "  calibredb add_custom_column read \"Read\" bool\n" +
+                    "  calibredb add_custom_column last_read \"Last Read\" datetime\n" +
                     "Click Apply and RESTART Calibre so the Content Server loads the new columns."
             )
             SetupStep(
