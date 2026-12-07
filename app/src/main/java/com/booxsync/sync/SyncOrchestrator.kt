@@ -16,6 +16,30 @@ import com.booxsync.model.SyncReport
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+class MissingCalibreColumnsException(
+    val libraryId: String,
+    val missingColumns: List<String>,
+    val availableColumns: List<CalibreColumnInfo>
+) : IllegalStateException(buildMessage(libraryId, missingColumns, availableColumns)) {
+    companion object {
+        private fun buildMessage(
+            libraryId: String,
+            missingColumns: List<String>,
+            availableColumns: List<CalibreColumnInfo>
+        ): String {
+            val availableStr = if (availableColumns.isEmpty()) {
+                "(none yet)"
+            } else {
+                availableColumns.joinToString(", ") { "${it.lookupName} (${it.datatype})" }
+            }
+            return "Calibre custom column(s) not configured in '$libraryId': ${missingColumns.joinToString(", ")}.\n" +
+                "Available in Calibre: $availableStr.\n\n" +
+                "Create them in Calibre (Preferences → Add your own columns, then restart Calibre), " +
+                "or update/clear them in Settings."
+        }
+    }
+}
+
 data class ConnectionTestResult(
     val libraryInfo: CalibreLibraryInfo,
     val selectedLibraryId: String,
@@ -204,16 +228,10 @@ class SyncOrchestrator(
 
             val missing = configured.filter { it.lowercase() !in byLookup }
             if (missing.isNotEmpty()) {
-                val availableStr = if (availableColumns.isEmpty()) {
-                    "(none)"
-                } else {
-                    availableColumns.joinToString(", ") { "${it.lookupName} (${it.datatype})" }
-                }
-                throw IllegalStateException(
-                    "Custom column(s) not found in Calibre library '$libraryId': ${missing.joinToString(", ")}.\n" +
-                        "Available custom columns: $availableStr.\n\n" +
-                        "Create these columns in Calibre (Preferences → Add your own columns, then restart Calibre) " +
-                        "or update/clear them in Settings → Calibre Custom Columns."
+                throw MissingCalibreColumnsException(
+                    libraryId = libraryId,
+                    missingColumns = missing,
+                    availableColumns = availableColumns
                 )
             }
 

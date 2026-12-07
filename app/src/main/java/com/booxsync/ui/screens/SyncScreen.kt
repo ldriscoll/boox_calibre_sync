@@ -20,6 +20,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -27,6 +28,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -66,9 +68,47 @@ fun SyncScreen(
     onSyncNow: () -> Unit,
     onPreviewSync: () -> Unit,
     onRefreshLocal: () -> Unit,
+    onDismissMissingColumnsAlert: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
     var selectedFilter by remember { mutableStateOf(BookFilter.ALL) }
+
+    uiState.missingColumnsAlert?.let { missingErr ->
+        AlertDialog(
+            onDismissRequest = onDismissMissingColumnsAlert,
+            containerColor = EInkColors.Surface,
+            title = {
+                Text(
+                    text = "Calibre Columns Not Configured",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = EInkColors.ErrorRed
+                )
+            },
+            text = {
+                Text(
+                    text = missingErr.message ?: "One or more configured custom columns do not exist in Calibre.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = EInkColors.InkBlack
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDismissMissingColumnsAlert()
+                        onOpenSettings()
+                    },
+                    colors = eInkPrimaryButtonColors()
+                ) {
+                    Text("Open Settings", color = Color.White, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = onDismissMissingColumnsAlert) {
+                    Text("Dismiss", color = EInkColors.InkBlack)
+                }
+            }
+        )
+    }
 
     LazyColumn(
         modifier = Modifier
@@ -91,10 +131,20 @@ fun SyncScreen(
         if (uiState.syncError != null) {
             item {
                 MessageBox(
-                    title = "Sync Error",
+                    title = if (uiState.syncError.contains("custom column", ignoreCase = true)) {
+                        "Calibre Columns Not Configured"
+                    } else {
+                        "Sync Error"
+                    },
                     message = uiState.syncError,
                     borderColor = EInkColors.ErrorRed,
-                    backgroundColor = EInkColors.ErrorBg
+                    backgroundColor = EInkColors.ErrorBg,
+                    actionLabel = if (uiState.syncError.contains("custom column", ignoreCase = true)) {
+                        "Open Settings"
+                    } else {
+                        null
+                    },
+                    onAction = onOpenSettings
                 )
             }
         }
@@ -505,7 +555,9 @@ private fun MessageBox(
     title: String,
     message: String,
     borderColor: Color,
-    backgroundColor: Color
+    backgroundColor: Color,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null
 ) {
     Column(
         modifier = Modifier
@@ -513,10 +565,20 @@ private fun MessageBox(
             .border(1.5.dp, borderColor, RoundedCornerShape(8.dp))
             .background(backgroundColor, RoundedCornerShape(8.dp))
             .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Text(title, style = MaterialTheme.typography.titleMedium, color = borderColor)
         Text(message, style = MaterialTheme.typography.bodyMedium, color = EInkColors.InkBlack)
+        if (actionLabel != null && onAction != null) {
+            OutlinedButton(
+                onClick = onAction,
+                colors = eInkOutlinedButtonColors(),
+                border = BorderStroke(1.5.dp, EInkColors.Border),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(actionLabel, color = EInkColors.InkBlack, fontWeight = FontWeight.SemiBold)
+            }
+        }
     }
 }
 

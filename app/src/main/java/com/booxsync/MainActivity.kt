@@ -219,6 +219,7 @@ private fun BooxSyncRootScreen(viewModel: MainViewModel = viewModel()) {
                     onSyncNow = { viewModel.runSync(dryRun = false) },
                     onPreviewSync = { viewModel.runSync(dryRun = true) },
                     onRefreshLocal = { viewModel.refreshLocalBooks() },
+                    onDismissMissingColumnsAlert = { viewModel.dismissMissingColumnsAlert() },
                     onOpenSettings = { currentTab = 2 }
                 )
                 1 -> LibraryScreen(

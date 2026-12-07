@@ -23,6 +23,7 @@ import com.booxsync.model.DiagnosticsSnapshot
 import com.booxsync.model.DownloadedBookRecord
 import com.booxsync.model.SyncReport
 import com.booxsync.sync.ConnectionTestResult
+import com.booxsync.sync.MissingCalibreColumnsException
 import com.booxsync.sync.SyncOrchestrator
 import com.booxsync.sync.SyncScheduler
 import kotlinx.coroutines.Dispatchers
@@ -62,6 +63,7 @@ data class MainUiState(
     val isSyncing: Boolean = false,
     val syncReport: SyncReport? = null,
     val syncError: String? = null,
+    val missingColumnsAlert: MissingCalibreColumnsException? = null,
     val isTestingConnection: Boolean = false,
     val connectionMessage: String? = null,
     val connectionSuccess: Boolean? = null,
@@ -446,7 +448,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun runSync(dryRun: Boolean) {
         viewModelScope.launch {
-            _uiState.update { it.copy(isSyncing = true, syncError = null) }
+            _uiState.update { it.copy(isSyncing = true, syncError = null, missingColumnsAlert = null) }
             val result = orchestrator.runSync(dryRun = dryRun)
             result.fold(
                 onSuccess = { report ->
@@ -455,6 +457,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             isSyncing = false,
                             syncReport = report,
                             syncError = null,
+                            missingColumnsAlert = null,
                             localBooks = report.items.map { item -> item.booxBook }
                         )
                     }
@@ -463,12 +466,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     _uiState.update {
                         it.copy(
                             isSyncing = false,
-                            syncError = err.message ?: "Sync failed"
+                            syncError = err.message ?: "Sync failed",
+                            missingColumnsAlert = err as? MissingCalibreColumnsException
                         )
                     }
                 }
             )
         }
+    }
+
+    fun dismissMissingColumnsAlert() {
+        _uiState.update { it.copy(missingColumnsAlert = null) }
     }
 
     fun testConnection(draftSettings: SyncSettings) {
