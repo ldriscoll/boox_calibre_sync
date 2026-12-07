@@ -12,6 +12,8 @@ import com.booxsync.data.SyncSettings
 import com.booxsync.data.calibre.BookDownloader
 import com.booxsync.data.calibre.CalibreApiClient
 import com.booxsync.data.calibre.DownloadedBooksStore
+import com.booxsync.data.calibre.ServerCertificateInfo
+import com.booxsync.data.calibre.TlsPinning
 import com.booxsync.data.onyx.OnyxMetadataReader
 import com.booxsync.model.BookSortOption
 import com.booxsync.model.BooxBook
@@ -68,6 +70,7 @@ data class MainUiState(
     val diagnostics: DiagnosticsSnapshot? = null,
     val isLoadingDiagnostics: Boolean = false,
     val settingsSavedBanner: String? = null,
+    val pendingCertificatePrompt: ServerCertificateInfo? = null,
     val library: LibraryUiState = LibraryUiState()
 )
 
@@ -82,6 +85,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val coverMissing = mutableSetOf<Int>()
     private var cachedApiClientKey: String = ""
     private var cachedApiClient: CalibreApiClient? = null
+    private var pendingCertDraftSettings: SyncSettings? = null
 
     val settings: StateFlow<SyncSettings> = settingsRepository.settingsFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, SyncSettings())
@@ -98,13 +102,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun getOrCreateClient(s: SyncSettings): CalibreApiClient {
-        val key = "${s.serverUrl}|${s.username}|${s.password}"
+        val key = "${s.serverUrl}|${s.username}|${s.password}|${s.trustedCertSha256}"
         val existing = cachedApiClient
         if (existing != null && cachedApiClientKey == key) return existing
         val created = CalibreApiClient(
             rawServerUrl = s.serverUrl,
             username = s.username,
-            password = s.password
+            password = s.password,
+            trustedCertSha256 = s.trustedCertSha256
         )
         cachedApiClient = created
         cachedApiClientKey = key
@@ -489,6 +494,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 },
                 onFailure = { err ->
+                    val isHttps = CalibreApiClient.normalizeServerUrl(draftSettings.serverUrl)
+                        .startsWith("https://", ignoreCase = true)
+                    if (isHttps && isTlsTrustFailure(err)) {
+                        val certInfo = withContext(Dispatchers.IO) {
+                            runCatching { TlsPinning.inspectServerCertificate(draftSettings.serverUrl) }.getOrNull()
+                        }
+                        if (certInfo != null) {
+                            pendingCertDraftSettings = draftSettings
+                            _uiState.update {
+                                it.copy(
+                                    isTestingConnection = false,
+                                    connectionSuccess = false,
+                                    connectionMessage = "Untrusted HTTPS certificate. Review and trust it to continue.",
+                                    pendingCertificatePrompt = certInfo
+                                )
+                            }
+                            return@fold
+                        }
+                    }
                     _uiState.update {
                         it.copy(
                             isTestingConnection = false,
@@ -499,6 +523,88 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             )
         }
+    }
+
+    fun inspectServerCertificate(draftSettings: SyncSettings) {
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(isTestingConnection = true, connectionMessage = null, connectionSuccess = null)
+            }
+            val result = withContext(Dispatchers.IO) {
+                runCatching { TlsPinning.inspectServerCertificate(draftSettings.serverUrl) }
+            }
+            result.fold(
+                onSuccess = { certInfo ->
+                    pendingCertDraftSettings = draftSettings
+                    _uiState.update {
+                        it.copy(
+                            isTestingConnection = false,
+                            pendingCertificatePrompt = certInfo
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    _uiState.update {
+                        it.copy(
+                            isTestingConnection = false,
+                            connectionSuccess = false,
+                            connectionMessage = err.message ?: "Unable to read server certificate"
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun trustPendingCertificate() {
+        val cert = _uiState.value.pendingCertificatePrompt ?: return
+        val draft = (pendingCertDraftSettings ?: settings.value).copy(
+            trustedCertSha256 = cert.sha256Fingerprint
+        )
+        pendingCertDraftSettings = null
+        viewModelScope.launch {
+            settingsRepository.updateSettings {
+                it.copy(trustedCertSha256 = cert.sha256Fingerprint)
+            }
+            cachedApiClient = null
+            _uiState.update {
+                it.copy(
+                    pendingCertificatePrompt = null,
+                    settingsSavedBanner = "Pinned HTTPS certificate (${cert.sha256Fingerprint.take(23)}…)."
+                )
+            }
+            testConnection(draft)
+        }
+    }
+
+    fun dismissCertificatePrompt() {
+        pendingCertDraftSettings = null
+        _uiState.update { it.copy(pendingCertificatePrompt = null) }
+    }
+
+    fun clearTrustedCertificate() {
+        viewModelScope.launch {
+            settingsRepository.updateSettings { it.copy(trustedCertSha256 = "") }
+            cachedApiClient = null
+            _uiState.update {
+                it.copy(settingsSavedBanner = "Cleared pinned HTTPS certificate.")
+            }
+        }
+    }
+
+    private fun isTlsTrustFailure(error: Throwable): Boolean {
+        var cur: Throwable? = error
+        while (cur != null) {
+            if (cur is javax.net.ssl.SSLHandshakeException ||
+                cur is javax.net.ssl.SSLPeerUnverifiedException ||
+                cur is java.security.cert.CertificateException ||
+                cur is java.security.cert.CertPathValidatorException
+            ) {
+                return true
+            }
+            cur = cur.cause
+        }
+        return false
     }
 
     fun saveSettings(updated: SyncSettings) {

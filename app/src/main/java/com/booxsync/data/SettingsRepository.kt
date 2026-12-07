@@ -19,6 +19,7 @@ data class SyncSettings(
     val serverUrl: String = "",
     val username: String = "",
     val password: String = "",
+    val trustedCertSha256: String = "",
     val libraryId: String = "",
     val progressColumn: String = "#progress",
     val progressColumnDatatype: String = "int",
@@ -54,6 +55,7 @@ class SettingsRepository(
         // Legacy plaintext key; migrated automatically and removed on save
         val LEGACY_PASSWORD = stringPreferencesKey("password")
         val PASSWORD_ENCRYPTED = stringPreferencesKey("password_encrypted")
+        val TRUSTED_CERT_SHA256 = stringPreferencesKey("trusted_cert_sha256")
         val LIBRARY_ID = stringPreferencesKey("library_id")
         val PROGRESS_COLUMN = stringPreferencesKey("progress_column")
         val PROGRESS_COLUMN_DATATYPE = stringPreferencesKey("progress_column_datatype")
@@ -85,6 +87,7 @@ class SettingsRepository(
             serverUrl = prefs[Keys.SERVER_URL] ?: "",
             username = prefs[Keys.USERNAME] ?: "",
             password = resolvedPassword,
+            trustedCertSha256 = prefs[Keys.TRUSTED_CERT_SHA256] ?: "",
             libraryId = prefs[Keys.LIBRARY_ID] ?: "",
             progressColumn = prefs[Keys.PROGRESS_COLUMN] ?: "#progress",
             progressColumnDatatype = prefs[Keys.PROGRESS_COLUMN_DATATYPE] ?: "int",
@@ -129,6 +132,7 @@ class SettingsRepository(
             prefs[Keys.USERNAME] = updated.username.trim()
             prefs[Keys.PASSWORD_ENCRYPTED] = credentialCipher.encrypt(updated.password)
             prefs.remove(Keys.LEGACY_PASSWORD)
+            prefs[Keys.TRUSTED_CERT_SHA256] = com.booxsync.data.calibre.TlsPinning.normalizeFingerprint(updated.trustedCertSha256)
             prefs[Keys.LIBRARY_ID] = updated.libraryId.trim()
             prefs[Keys.PROGRESS_COLUMN] = normalizeColumnName(updated.progressColumn)
             prefs[Keys.PROGRESS_COLUMN_DATATYPE] = updated.progressColumnDatatype.ifBlank { "int" }

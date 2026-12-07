@@ -39,7 +39,8 @@ class SyncOrchestrator(
                 val client = CalibreApiClient(
                     rawServerUrl = settings.serverUrl,
                     username = settings.username,
-                    password = settings.password
+                    password = settings.password,
+                    trustedCertSha256 = settings.trustedCertSha256
                 )
                 val info = client.getLibraryInfo()
                 val targetLibraryId = settings.libraryId.takeIf { it.isNotBlank() && info.libraries.containsKey(it) }
@@ -93,7 +94,8 @@ class SyncOrchestrator(
                 val client = CalibreApiClient(
                     rawServerUrl = settings.serverUrl,
                     username = settings.username,
-                    password = settings.password
+                    password = settings.password,
+                    trustedCertSha256 = settings.trustedCertSha256
                 )
                 val libInfo = client.getLibraryInfo()
                 val libraryId = settings.libraryId.ifBlank { libInfo.defaultLibraryId }

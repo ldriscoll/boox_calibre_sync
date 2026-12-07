@@ -50,6 +50,7 @@ class CalibreApiClient(
     rawServerUrl: String,
     username: String,
     password: String,
+    trustedCertSha256: String = "",
     baseClient: OkHttpClient? = null
 ) {
     private val baseUrl: String = normalizeServerUrl(rawServerUrl)
@@ -65,6 +66,9 @@ class CalibreApiClient(
         .apply {
             if (username.isNotBlank()) {
                 authenticator(HttpDigestAuthenticator(username.trim(), password))
+            }
+            if (trustedCertSha256.isNotBlank()) {
+                TlsPinning.applyPinnedCertificate(this, trustedCertSha256)
             }
         }
         .build()

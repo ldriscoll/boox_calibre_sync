@@ -1,5 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <network-security-config>
-    <!-- Calibre Content Server on a home LAN commonly runs over HTTP -->
-    <base-config cleartextTrafficPermitted="true" />
+    <!-- Allow LAN HTTP and also trust user-installed CA certs if added in Boox Settings -->
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="user" />
+        </trust-anchors>
+    </base-config>
 </network-security-config>

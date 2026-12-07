@@ -25,6 +25,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
@@ -32,6 +33,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -42,12 +44,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.booxsync.data.SyncSettings
+import com.booxsync.data.calibre.ServerCertificateInfo
 import com.booxsync.model.CalibreColumnInfo
 import com.booxsync.ui.MainUiState
 import com.booxsync.ui.theme.EInkColors
@@ -60,6 +65,10 @@ fun SettingsScreen(
     uiState: MainUiState,
     onSave: (SyncSettings) -> Unit,
     onTestConnection: (SyncSettings) -> Unit,
+    onInspectCertificate: (SyncSettings) -> Unit,
+    onTrustPendingCertificate: () -> Unit,
+    onDismissCertificatePrompt: () -> Unit,
+    onClearTrustedCertificate: () -> Unit,
     onPickMetadataCalibre: (Uri) -> Unit,
     onClearMetadataCalibre: () -> Unit,
     onDismissBanner: () -> Unit
@@ -97,6 +106,14 @@ fun SettingsScreen(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) onPickMetadataCalibre(uri)
+    }
+
+    uiState.pendingCertificatePrompt?.let { certInfo ->
+        UntrustedCertificateDialog(
+            certInfo = certInfo,
+            onTrust = onTrustPendingCertificate,
+            onDismiss = onDismissCertificatePrompt
+        )
     }
 
     fun currentDraft(): SyncSettings = settings.copy(
@@ -156,10 +173,51 @@ fun SettingsScreen(
             OutlinedTextField(
                 value = serverUrl,
                 onValueChange = { serverUrl = it },
-                label = { Text("Server URL (e.g. http://192.168.1.50:8080)") },
+                label = { Text("Server URL (e.g. https://192.168.1.50:8080)") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
+            if (settings.trustedCertSha256.isNotBlank()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, EInkColors.SuccessGreen, RoundedCornerShape(6.dp))
+                        .background(EInkColors.SuccessBg, RoundedCornerShape(6.dp))
+                        .padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "Pinned HTTPS Certificate (SHA-256):",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = EInkColors.SuccessGreen
+                    )
+                    Text(
+                        text = settings.trustedCertSha256,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 11.sp,
+                        lineHeight = 14.sp,
+                        color = EInkColors.InkBlack
+                    )
+                    OutlinedButton(
+                        onClick = onClearTrustedCertificate,
+                        colors = eInkOutlinedButtonColors(),
+                        border = BorderStroke(1.dp, EInkColors.BorderLight),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Forget Pinned Certificate", color = EInkColors.InkBlack)
+                    }
+                }
+            } else if (serverUrl.trim().startsWith("https://", ignoreCase = true)) {
+                OutlinedButton(
+                    onClick = { onInspectCertificate(currentDraft()) },
+                    enabled = !uiState.isTestingConnection,
+                    colors = eInkOutlinedButtonColors(),
+                    border = BorderStroke(1.dp, EInkColors.BorderLight),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Inspect & Pin Self-Signed HTTPS Cert", color = EInkColors.InkBlack)
+                }
+            }
             OutlinedTextField(
                 value = username,
                 onValueChange = { username = it },
@@ -517,6 +575,74 @@ private fun ToggleRow(
         }
         Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
+}
+
+@Composable
+private fun UntrustedCertificateDialog(
+    certInfo: ServerCertificateInfo,
+    onTrust: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = EInkColors.Surface,
+        title = {
+            Text(
+                text = "Trust Self-Signed Certificate?",
+                style = MaterialTheme.typography.titleMedium,
+                color = EInkColors.InkBlack
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "Only this exact certificate will be pinned for ${certInfo.host}:${certInfo.port}. Verify the SHA-256 fingerprint matches your Calibre server:",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = EInkColors.InkBlack
+                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, EInkColors.Border, RoundedCornerShape(6.dp))
+                        .background(EInkColors.SurfaceMuted, RoundedCornerShape(6.dp))
+                        .padding(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text("SHA-256 Fingerprint:", style = MaterialTheme.typography.labelMedium, color = EInkColors.InkBlack)
+                    Text(
+                        text = certInfo.sha256Fingerprint,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 11.sp,
+                        lineHeight = 15.sp,
+                        color = EInkColors.InkBlack
+                    )
+                }
+                Text("Subject: ${certInfo.subject}", style = MaterialTheme.typography.bodyMedium, color = EInkColors.InkSecondary)
+                Text("Issuer: ${certInfo.issuer}", style = MaterialTheme.typography.bodyMedium, color = EInkColors.InkSecondary)
+                Text("Valid: ${certInfo.validFrom} to ${certInfo.validUntil}", style = MaterialTheme.typography.bodyMedium, color = EInkColors.InkSecondary)
+                if (certInfo.subjectAltNames.isNotEmpty()) {
+                    Text(
+                        text = "SANs: ${certInfo.subjectAltNames.joinToString(", ")}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = EInkColors.InkSecondary
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onTrust,
+                colors = eInkPrimaryButtonColors()
+            ) {
+                Text("Trust & Pin", color = Color.White, fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel", color = EInkColors.InkBlack)
+            }
+        }
+    )
 }
 
 @Composable
