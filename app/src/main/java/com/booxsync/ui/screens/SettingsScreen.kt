@@ -1,5 +1,7 @@
 package com.booxsync.ui.screens
 
+import android.Manifest
+import android.annotation.SuppressLint
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -7,6 +9,10 @@ import android.os.Environment
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.DisposableEffect
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -53,16 +59,21 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.booxsync.data.SyncSettings
 import com.booxsync.data.calibre.ServerCertificateInfo
+import com.booxsync.model.BackgroundSyncWorkStatus
 import com.booxsync.model.CalibreColumnInfo
+import com.booxsync.sync.SyncScheduler
 import com.booxsync.ui.MainUiState
 import com.booxsync.ui.theme.EInkColors
 import com.booxsync.ui.theme.eInkOutlinedButtonColors
 import com.booxsync.ui.theme.eInkPrimaryButtonColors
+import java.text.DateFormat
+import java.util.Date
 
 @Composable
 fun SettingsScreen(
     settings: SyncSettings,
     uiState: MainUiState,
+    bgWorkStatus: BackgroundSyncWorkStatus,
     onSave: (SyncSettings) -> Unit,
     onTestConnection: (SyncSettings) -> Unit,
     onInspectCertificate: (SyncSettings) -> Unit,
@@ -99,9 +110,36 @@ fun SettingsScreen(
     var bgIntervalHours by remember(settings.backgroundSyncIntervalHours) {
         mutableStateOf(settings.backgroundSyncIntervalHours)
     }
+    var bgOnlyWhenCharging by remember(settings.backgroundSyncOnlyWhenCharging) {
+        mutableStateOf(settings.backgroundSyncOnlyWhenCharging)
+    }
     var downloadFolder by remember(settings.downloadFolder) { mutableStateOf(settings.downloadFolder) }
     var preferredFormat by remember(settings.preferredFormat) { mutableStateOf(settings.preferredFormat) }
     var showCovers by remember(settings.showCoversInLibrary) { mutableStateOf(settings.showCoversInLibrary) }
+
+    var isIgnoringBatteryOpt by remember {
+        mutableStateOf(SyncScheduler.isIgnoringBatteryOptimizations(context))
+    }
+    var hasNotificationPermission by remember {
+        mutableStateOf(SyncScheduler.hasNotificationPermission(context))
+    }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                isIgnoringBatteryOpt = SyncScheduler.isIgnoringBatteryOptimizations(context)
+                hasNotificationPermission = SyncScheduler.hasNotificationPermission(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasNotificationPermission = granted || SyncScheduler.hasNotificationPermission(context)
+    }
 
     val documentPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -134,6 +172,7 @@ fun SettingsScreen(
         neverDowngradeReadStatus = neverDowngrade,
         backgroundSyncEnabled = bgSyncEnabled,
         backgroundSyncIntervalHours = bgIntervalHours,
+        backgroundSyncOnlyWhenCharging = bgOnlyWhenCharging,
         downloadFolder = downloadFolder,
         preferredFormat = preferredFormat,
         showCoversInLibrary = showCovers
@@ -489,10 +528,15 @@ fun SettingsScreen(
             )
 
             ToggleRow(
-                title = "Periodic background sync (Wi-Fi only)",
-                subtitle = "Runs quietly in the background when connected to Wi-Fi and battery is not low.",
+                title = "Periodic background sync (Wi-Fi)",
+                subtitle = "Wakes briefly via WorkManager when connected and battery is not low. Skips network access if NeoReader progress hasn't changed.",
                 checked = bgSyncEnabled,
-                onCheckedChange = { bgSyncEnabled = it }
+                onCheckedChange = { enabled ->
+                    bgSyncEnabled = enabled
+                    if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotificationPermission) {
+                        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    }
+                }
             )
 
             if (bgSyncEnabled) {
@@ -511,6 +555,31 @@ fun SettingsScreen(
                         )
                     }
                 }
+
+                ToggleRow(
+                    title = "Only sync while charging",
+                    subtitle = "Zero battery impact: waits until your Boox is plugged in before running background sync.",
+                    checked = bgOnlyWhenCharging,
+                    onCheckedChange = { bgOnlyWhenCharging = it }
+                )
+
+                BackgroundSyncBooxCard(
+                    settings = settings,
+                    bgWorkStatus = bgWorkStatus,
+                    isIgnoringBatteryOpt = isIgnoringBatteryOpt,
+                    hasNotificationPermission = hasNotificationPermission,
+                    onRequestBatteryExemption = {
+                        requestBatteryOptimizationExemption(context)
+                    },
+                    onOpenAppInfo = {
+                        openAppDetailsSettings(context)
+                    },
+                    onRequestNotifications = {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        }
+                    }
+                )
             }
         }
 
@@ -681,6 +750,124 @@ private fun UntrustedCertificateDialog(
             }
         }
     )
+}
+
+@Composable
+private fun BackgroundSyncBooxCard(
+    settings: SyncSettings,
+    bgWorkStatus: BackgroundSyncWorkStatus,
+    isIgnoringBatteryOpt: Boolean,
+    hasNotificationPermission: Boolean,
+    onRequestBatteryExemption: () -> Unit,
+    onOpenAppInfo: () -> Unit,
+    onRequestNotifications: () -> Unit
+) {
+    val df = remember { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT) }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, EInkColors.BorderLight, RoundedCornerShape(6.dp))
+            .background(EInkColors.SurfaceMuted, RoundedCornerShape(6.dp))
+            .padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Text(
+            text = "Background Sync Status & Boox Setup",
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Bold,
+            color = EInkColors.InkBlack
+        )
+
+        val scheduleText = when {
+            !settings.backgroundSyncEnabled -> "Schedule: Tap Save Settings below to activate."
+            bgWorkStatus.nextScheduleTimeMillis != null ->
+                "Schedule: ${bgWorkStatus.stateLabel} (next window ~${df.format(Date(bgWorkStatus.nextScheduleTimeMillis))})"
+            else -> "Schedule: ${bgWorkStatus.stateLabel}"
+        }
+        Text(text = scheduleText, style = MaterialTheme.typography.bodyMedium, color = EInkColors.InkBlack)
+
+        if (settings.lastBgRunTimestampMillis > 0L) {
+            Text(
+                text = "Last background check (${df.format(Date(settings.lastBgRunTimestampMillis))}): ${settings.lastBgRunStatus}",
+                style = MaterialTheme.typography.bodyMedium,
+                color = EInkColors.InkSecondary
+            )
+        }
+
+        Text(
+            text = if (isIgnoringBatteryOpt) {
+                "Battery optimization: Unrestricted"
+            } else {
+                "Battery optimization: Restricted (may delay scheduled syncs)"
+            },
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = if (isIgnoringBatteryOpt) EInkColors.SuccessGreen else EInkColors.WarningAmber
+        )
+
+        Text(
+            text = "Onyx Boox freezes third-party apps in the background by default, which holds sync until you reopen the app. " +
+                "To allow background sync without heavy battery drain:\n" +
+                "• Long-press Boox Calibre Sync on your Apps screen → Unfreeze (or Apps → App Management → Freeze Settings → exclude Boox Calibre Sync).\n" +
+                "• Leave Boox's sleep Wi-Fi disconnect setting as-is — the app stays completely idle between runs and only syncs briefly while your Boox is awake on Wi-Fi.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = EInkColors.InkSecondary
+        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            if (!isIgnoringBatteryOpt) {
+                OutlinedButton(
+                    onClick = onRequestBatteryExemption,
+                    colors = eInkOutlinedButtonColors(),
+                    border = BorderStroke(1.5.dp, EInkColors.Border),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("Allow Background Runs", color = EInkColors.InkBlack, fontWeight = FontWeight.SemiBold)
+                }
+            }
+            OutlinedButton(
+                onClick = onOpenAppInfo,
+                colors = eInkOutlinedButtonColors(),
+                border = BorderStroke(1.dp, EInkColors.BorderLight),
+                modifier = if (isIgnoringBatteryOpt) Modifier.fillMaxWidth() else Modifier
+            ) {
+                Text("App Info", color = EInkColors.InkBlack)
+            }
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotificationPermission) {
+            OutlinedButton(
+                onClick = onRequestNotifications,
+                colors = eInkOutlinedButtonColors(),
+                border = BorderStroke(1.dp, EInkColors.BorderLight),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Allow Sync Notifications", color = EInkColors.InkBlack)
+            }
+        }
+    }
+}
+
+@SuppressLint("BatteryLife")
+private fun requestBatteryOptimizationExemption(context: android.content.Context) {
+    val requestIntent = Intent(
+        Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+        Uri.parse("package:${context.packageName}")
+    )
+    if (runCatching { context.startActivity(requestIntent) }.isFailure) {
+        openAppDetailsSettings(context)
+    }
+}
+
+private fun openAppDetailsSettings(context: android.content.Context) {
+    val intent = Intent(
+        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+        Uri.parse("package:${context.packageName}")
+    )
+    runCatching { context.startActivity(intent) }
 }
 
 @Composable

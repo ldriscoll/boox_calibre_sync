@@ -69,6 +69,7 @@ class MainActivity : ComponentActivity() {
 private fun BooxSyncRootScreen(viewModel: MainViewModel = viewModel()) {
     val settings by viewModel.settings.collectAsState()
     val uiState by viewModel.uiState.collectAsState()
+    val bgWorkStatus by viewModel.backgroundSyncStatus.collectAsState()
     var currentTab by rememberSaveable { mutableIntStateOf(0) }
     var unsavedSettingsDraft by remember { mutableStateOf<SyncSettings?>(null) }
     var pendingTabAfterPrompt by remember { mutableStateOf<Int?>(null) }
@@ -236,6 +237,7 @@ private fun BooxSyncRootScreen(viewModel: MainViewModel = viewModel()) {
                 2 -> SettingsScreen(
                     settings = settings,
                     uiState = uiState,
+                    bgWorkStatus = bgWorkStatus,
                     onSave = {
                         viewModel.saveSettings(it)
                         unsavedSettingsDraft = null
@@ -251,6 +253,8 @@ private fun BooxSyncRootScreen(viewModel: MainViewModel = viewModel()) {
                     onUnsavedDraftChanged = { unsavedSettingsDraft = it }
                 )
                 3 -> DiagnosticsScreen(
+                    settings = settings,
+                    bgWorkStatus = bgWorkStatus,
                     uiState = uiState,
                     onRunDiagnostics = { viewModel.loadDiagnostics() },
                     onFormatReport = { viewModel.buildDiagnosticsText(it) }

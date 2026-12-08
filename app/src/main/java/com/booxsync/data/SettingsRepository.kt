@@ -34,11 +34,16 @@ data class SyncSettings(
     val metadataCalibreUri: String = "",
     val backgroundSyncEnabled: Boolean = false,
     val backgroundSyncIntervalHours: Long = 6L,
+    val backgroundSyncOnlyWhenCharging: Boolean = false,
     val downloadFolder: String = "Books/Calibre",
     val preferredFormat: String = "EPUB",
     val showCoversInLibrary: Boolean = true,
     val lastSyncTimestampMillis: Long = 0L,
-    val lastSyncSummary: String = ""
+    val lastSyncSummary: String = "",
+    val lastSyncSource: String = "",
+    val lastBgRunTimestampMillis: Long = 0L,
+    val lastBgRunStatus: String = "",
+    val lastSyncedLocalFingerprint: String = ""
 ) {
     val isServerConfigured: Boolean
         get() = serverUrl.isNotBlank()
@@ -62,7 +67,11 @@ data class SyncSettings(
         trustedCertSha256 = "",
         metadataCalibreUri = "",
         lastSyncTimestampMillis = 0L,
-        lastSyncSummary = ""
+        lastSyncSummary = "",
+        lastSyncSource = "",
+        lastBgRunTimestampMillis = 0L,
+        lastBgRunStatus = "",
+        lastSyncedLocalFingerprint = ""
     )
 
     fun hasEditableChangesComparedTo(saved: SyncSettings): Boolean =
@@ -95,11 +104,16 @@ class SettingsRepository(
         val METADATA_CALIBRE_URI = stringPreferencesKey("metadata_calibre_uri")
         val BG_SYNC_ENABLED = booleanPreferencesKey("bg_sync_enabled")
         val BG_SYNC_INTERVAL_HOURS = longPreferencesKey("bg_sync_interval_hours")
+        val BG_SYNC_ONLY_CHARGING = booleanPreferencesKey("bg_sync_only_charging")
         val DOWNLOAD_FOLDER = stringPreferencesKey("download_folder")
         val PREFERRED_FORMAT = stringPreferencesKey("preferred_format")
         val SHOW_COVERS = booleanPreferencesKey("show_covers")
         val LAST_SYNC_TS = longPreferencesKey("last_sync_ts")
         val LAST_SYNC_SUMMARY = stringPreferencesKey("last_sync_summary")
+        val LAST_SYNC_SOURCE = stringPreferencesKey("last_sync_source")
+        val LAST_BG_RUN_TS = longPreferencesKey("last_bg_run_ts")
+        val LAST_BG_RUN_STATUS = stringPreferencesKey("last_bg_run_status")
+        val LAST_SYNCED_FINGERPRINT = stringPreferencesKey("last_synced_fingerprint")
     }
 
     val settingsFlow: Flow<SyncSettings> = context.dataStore.data.map { prefs ->
@@ -127,11 +141,16 @@ class SettingsRepository(
             metadataCalibreUri = prefs[Keys.METADATA_CALIBRE_URI] ?: "",
             backgroundSyncEnabled = prefs[Keys.BG_SYNC_ENABLED] ?: false,
             backgroundSyncIntervalHours = prefs[Keys.BG_SYNC_INTERVAL_HOURS] ?: 6L,
+            backgroundSyncOnlyWhenCharging = prefs[Keys.BG_SYNC_ONLY_CHARGING] ?: false,
             downloadFolder = prefs[Keys.DOWNLOAD_FOLDER] ?: "Books/Calibre",
             preferredFormat = prefs[Keys.PREFERRED_FORMAT] ?: "EPUB",
             showCoversInLibrary = prefs[Keys.SHOW_COVERS] ?: true,
             lastSyncTimestampMillis = prefs[Keys.LAST_SYNC_TS] ?: 0L,
-            lastSyncSummary = prefs[Keys.LAST_SYNC_SUMMARY] ?: ""
+            lastSyncSummary = prefs[Keys.LAST_SYNC_SUMMARY] ?: "",
+            lastSyncSource = prefs[Keys.LAST_SYNC_SOURCE] ?: "",
+            lastBgRunTimestampMillis = prefs[Keys.LAST_BG_RUN_TS] ?: 0L,
+            lastBgRunStatus = prefs[Keys.LAST_BG_RUN_STATUS] ?: "",
+            lastSyncedLocalFingerprint = prefs[Keys.LAST_SYNCED_FINGERPRINT] ?: ""
         )
     }
 
@@ -172,22 +191,46 @@ class SettingsRepository(
             prefs[Keys.METADATA_CALIBRE_URI] = updated.metadataCalibreUri
             prefs[Keys.BG_SYNC_ENABLED] = updated.backgroundSyncEnabled
             prefs[Keys.BG_SYNC_INTERVAL_HOURS] = updated.backgroundSyncIntervalHours.coerceIn(1L, 168L)
+            prefs[Keys.BG_SYNC_ONLY_CHARGING] = updated.backgroundSyncOnlyWhenCharging
             prefs[Keys.DOWNLOAD_FOLDER] = updated.downloadFolder.trim().trim('/').ifBlank { "Books/Calibre" }
             prefs[Keys.PREFERRED_FORMAT] = updated.preferredFormat.trim().uppercase().ifBlank { "EPUB" }
             prefs[Keys.SHOW_COVERS] = updated.showCoversInLibrary
             prefs[Keys.LAST_SYNC_TS] = updated.lastSyncTimestampMillis
             prefs[Keys.LAST_SYNC_SUMMARY] = updated.lastSyncSummary
+            prefs[Keys.LAST_SYNC_SOURCE] = updated.lastSyncSource
+            prefs[Keys.LAST_BG_RUN_TS] = updated.lastBgRunTimestampMillis
+            prefs[Keys.LAST_BG_RUN_STATUS] = updated.lastBgRunStatus
+            prefs[Keys.LAST_SYNCED_FINGERPRINT] = updated.lastSyncedLocalFingerprint
         }
     }
 
-    suspend fun recordLastSync(timestampMillis: Long, summary: String) {
+    suspend fun recordLastSync(
+        timestampMillis: Long,
+        summary: String,
+        source: String = SOURCE_MANUAL,
+        localFingerprint: String? = null
+    ) {
         context.dataStore.edit { prefs ->
             prefs[Keys.LAST_SYNC_TS] = timestampMillis
             prefs[Keys.LAST_SYNC_SUMMARY] = summary
+            prefs[Keys.LAST_SYNC_SOURCE] = source
+            if (localFingerprint != null) {
+                prefs[Keys.LAST_SYNCED_FINGERPRINT] = localFingerprint
+            }
+        }
+    }
+
+    suspend fun recordBackgroundRun(timestampMillis: Long, status: String) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.LAST_BG_RUN_TS] = timestampMillis
+            prefs[Keys.LAST_BG_RUN_STATUS] = status
         }
     }
 
     companion object {
+        const val SOURCE_MANUAL = "manual"
+        const val SOURCE_BACKGROUND = "background"
+
         fun normalizeColumnName(raw: String): String {
             val trimmed = raw.trim()
             if (trimmed.isEmpty()) return ""

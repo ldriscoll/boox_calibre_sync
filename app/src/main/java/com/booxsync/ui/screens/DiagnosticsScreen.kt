@@ -35,14 +35,22 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.booxsync.data.SettingsRepository
+import com.booxsync.data.SyncSettings
+import com.booxsync.model.BackgroundSyncWorkStatus
 import com.booxsync.model.DiagnosticsSnapshot
+import com.booxsync.sync.SyncScheduler
 import com.booxsync.ui.MainUiState
 import com.booxsync.ui.theme.EInkColors
 import com.booxsync.ui.theme.eInkOutlinedButtonColors
 import com.booxsync.ui.theme.eInkPrimaryButtonColors
+import java.text.DateFormat
+import java.util.Date
 
 @Composable
 fun DiagnosticsScreen(
+    settings: SyncSettings,
+    bgWorkStatus: BackgroundSyncWorkStatus,
     uiState: MainUiState,
     onRunDiagnostics: () -> Unit,
     onFormatReport: (DiagnosticsSnapshot) -> String
@@ -170,7 +178,69 @@ fun DiagnosticsScreen(
             }
         }
 
-        // Card 2: Calibre Desktop Quick Setup Guide
+        // Card 2: Background Sync Status
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(1.5.dp, EInkColors.Border, RoundedCornerShape(8.dp))
+                .background(EInkColors.Surface, RoundedCornerShape(8.dp))
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text("Background Sync Status", style = MaterialTheme.typography.titleMedium)
+            val df = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
+            val batteryUnrestricted = SyncScheduler.isIgnoringBatteryOptimizations(context)
+            val notifGranted = SyncScheduler.hasNotificationPermission(context)
+
+            val scheduleSummary = if (!settings.backgroundSyncEnabled) {
+                "Disabled"
+            } else {
+                val chargingSuffix = if (settings.backgroundSyncOnlyWhenCharging) " (charging only)" else ""
+                "Enabled — every ${settings.backgroundSyncIntervalHours}h$chargingSuffix"
+            }
+            Text("Setting: $scheduleSummary", style = MaterialTheme.typography.bodyMedium)
+            val nextWindow = bgWorkStatus.nextScheduleTimeMillis?.let { " (next ~${df.format(Date(it))})" }.orEmpty()
+            Text(
+                text = "WorkManager: ${bgWorkStatus.stateLabel}$nextWindow",
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium
+            )
+            Text(
+                text = "Battery optimization: ${if (batteryUnrestricted) "Unrestricted" else "Restricted (may delay background sync)"}",
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (batteryUnrestricted) EInkColors.SuccessGreen else EInkColors.WarningAmber
+            )
+            Text(
+                text = "Notifications: ${if (notifGranted) "Allowed" else "Not allowed"}",
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (notifGranted) EInkColors.InkBlack else EInkColors.WarningAmber
+            )
+            if (settings.lastSyncTimestampMillis > 0L) {
+                val srcLabel = when (settings.lastSyncSource) {
+                    SettingsRepository.SOURCE_BACKGROUND -> "Background"
+                    SettingsRepository.SOURCE_MANUAL -> "Manual"
+                    else -> "Unknown"
+                }
+                Text(
+                    text = "Last full sync ($srcLabel, ${df.format(Date(settings.lastSyncTimestampMillis))}): ${settings.lastSyncSummary}",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            }
+            if (settings.lastBgRunTimestampMillis > 0L) {
+                Text(
+                    text = "Last background check (${df.format(Date(settings.lastBgRunTimestampMillis))}): ${settings.lastBgRunStatus}",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            } else if (settings.backgroundSyncEnabled) {
+                Text(
+                    text = "No background check recorded yet. On Onyx Boox, make sure Boox Calibre Sync is unfrozen (long-press icon → Unfreeze).",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = EInkColors.InkSecondary
+                )
+            }
+        }
+
+        // Card 3: Calibre Desktop Quick Setup Guide
         Column(
             modifier = Modifier
                 .fillMaxWidth()

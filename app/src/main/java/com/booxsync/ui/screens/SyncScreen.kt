@@ -277,14 +277,31 @@ private fun StatusHeaderCard(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+            val dateFormat = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
             val lastSyncLine = if (settings.lastSyncTimestampMillis > 0L) {
-                val formattedDate = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
-                    .format(Date(settings.lastSyncTimestampMillis))
-                "Last sync ($formattedDate): ${settings.lastSyncSummary}"
+                val formattedDate = dateFormat.format(Date(settings.lastSyncTimestampMillis))
+                val sourceTag = when (settings.lastSyncSource) {
+                    com.booxsync.data.SettingsRepository.SOURCE_BACKGROUND -> " • Background"
+                    com.booxsync.data.SettingsRepository.SOURCE_MANUAL -> " • Manual"
+                    else -> ""
+                }
+                "Last sync ($formattedDate$sourceTag): ${settings.lastSyncSummary}"
             } else {
                 "Not synced yet"
             }
             Text(text = lastSyncLine, style = MaterialTheme.typography.bodyMedium)
+
+            if (settings.backgroundSyncEnabled &&
+                settings.lastBgRunTimestampMillis > 0L &&
+                settings.lastBgRunTimestampMillis > settings.lastSyncTimestampMillis
+            ) {
+                val bgDate = dateFormat.format(Date(settings.lastBgRunTimestampMillis))
+                Text(
+                    text = "Last background check ($bgDate): ${settings.lastBgRunStatus}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = EInkColors.InkSecondary
+                )
+            }
         }
 
         if (uiState.isSyncing || uiState.isLoadingLocal) {

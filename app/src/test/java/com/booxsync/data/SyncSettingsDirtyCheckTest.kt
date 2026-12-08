@@ -22,7 +22,11 @@ class SyncSettingsDirtyCheckTest {
             downloadFolder = "/Books/Calibre/",
             preferredFormat = "epub",
             trustedCertSha256 = "AA:BB",
-            lastSyncTimestampMillis = 123456L
+            lastSyncTimestampMillis = 123456L,
+            lastSyncSource = SettingsRepository.SOURCE_BACKGROUND,
+            lastBgRunTimestampMillis = 234567L,
+            lastBgRunStatus = "Skipped (no local changes)",
+            lastSyncedLocalFingerprint = "abcdef"
         )
         assertFalse(equivalentDraft.hasEditableChangesComparedTo(saved))
     }
@@ -33,5 +37,6 @@ class SyncSettingsDirtyCheckTest {
         assertTrue(saved.copy(showCoversInLibrary = false).hasEditableChangesComparedTo(saved))
         assertTrue(saved.copy(serverUrl = "https://192.168.1.51:8080").hasEditableChangesComparedTo(saved))
         assertTrue(saved.copy(backgroundSyncEnabled = true).hasEditableChangesComparedTo(saved))
+        assertTrue(saved.copy(backgroundSyncOnlyWhenCharging = true).hasEditableChangesComparedTo(saved))
     }
 }

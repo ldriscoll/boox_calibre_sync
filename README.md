@@ -20,7 +20,7 @@ An e-ink optimized Android app built for the **Onyx Boox Go Color 7** (and other
 2. **Reads NeoReader progress locally (no root required):** Queries Onyx's system `ContentProvider` (`content://com.onyx.content.database.ContentProvider/Metadata`) using `com.onyx.READ_APP_DATA` to extract each book's file path, reading percentage/page, reading status (`Unread`, `Reading`, `Finished`), and last read timestamp.
 3. **Exact book matching (Wi-Fi downloads & USB transfers):** Tracks every book downloaded from the Library tab locally *and* parses Calibre's `metadata.calibre` file (written by USB **"Send to device"**) for exact 1-to-1 book ID / UUID matching, with normalized Title + Author fallback for manually copied books.
 4. **Direct Calibre Content Server sync (no extra backend or plugin needed):** Talks directly to Calibre's built-in Content Server (supporting HTTP Digest and Basic auth), discovers your custom `#...` columns, and updates only changed fields via `/cdb/set-fields/{book_id}/{library_id}`.
-5. **Manual + optional Wi-Fi background sync:** Includes a **Preview** (dry run) button, a **Sync Now** button, and optional `WorkManager` periodic background sync constrained to Wi-Fi + healthy battery.
+5. **Manual + battery-friendly Wi-Fi background sync:** Includes a **Preview** (dry run) button, a **Sync Now** button, and optional `WorkManager` periodic background sync that skips network requests when NeoReader progress hasn't changed (plus an optional **Only sync while charging** mode).
 
 ---
 
@@ -102,11 +102,33 @@ Push this repository to GitHub; the included workflow (`.github/workflows/build.
 
 ---
 
+## Background Sync & Onyx Boox App Freeze
+
+By default, Onyx Boox automatically **freezes** third-party apps shortly after you leave them. While an app is frozen, Android's `WorkManager` cannot wake it in the background—so scheduled syncs sit pending until the next time you manually reopen the app.
+
+### How to enable reliable background sync on Boox
+1. In **Boox Calibre Sync → Settings → Section 5**, turn on **Periodic background sync (Wi-Fi)**, choose an interval (e.g. every 3h or 6h), and tap **Save Settings**.
+2. **Unfreeze Boox Calibre Sync** so Boox doesn't block scheduled jobs:
+   - On the Boox **Apps** screen, **long-press** the **Boox Calibre Sync** icon → tap **Unfreeze** *(or open **Apps → Menu (≡) → App Management → Freeze Settings** and disable auto-freeze for **Boox Calibre Sync**)*.
+   - On firmware versions with per-app optimization, you can also long-press the icon → **Optimize → Others → Stay active in background**.
+3. *(Recommended)* In **Settings → Section 5**, tap **Allow Background Runs** so Android Battery Optimization is set to **Unrestricted** for Boox Calibre Sync.
+
+### Battery impact (why this won't drain your Boox)
+- **No persistent background service or wake locks:** Between scheduled runs, the app stays completely stopped (`0%` CPU). Android's `WorkManager` only wakes it briefly when your Boox is already connected to Wi-Fi and battery is not low (e.g., while reading in NeoReader).
+- **Keep Boox's sleep Wi-Fi settings untouched:** You do **not** need to keep Wi-Fi turned on while your Boox is asleep.
+- **Zero-network fast-path:** Each background wake-up reads NeoReader's local database first (taking milliseconds and zero Wi-Fi traffic) and exits immediately if your reading progress hasn't changed since the last sync.
+- **Optional charging-only mode:** For zero battery impact, enable **Only sync while charging** in **Settings → Section 5** so background sync only runs while your Boox is plugged in.
+
+You can verify that background sync is running while the app is closed by checking **Last background check** and **WorkManager** status in **Settings** or the **Diagnostics** tab.
+
+---
+
 ## Troubleshooting
 
 Open the **Diagnostics** tab inside the app to inspect:
 - Whether `content://com.onyx.content.database.ContentProvider/Metadata` is reachable on your firmware version
 - The exact column names and sample rows NeoReader exposes
 - Whether `metadata.calibre` was detected and how many books it parsed
+- Live `WorkManager` background sync status, battery optimization state, and the timestamp/result of the last background check
 
 You can tap **Copy Report** to export the diagnostics snapshot if your Boox firmware introduces a new column name or progress format.

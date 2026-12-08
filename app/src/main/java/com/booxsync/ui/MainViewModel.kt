@@ -17,6 +17,7 @@ import com.booxsync.data.calibre.MetadataCalibreParser
 import com.booxsync.data.calibre.ServerCertificateInfo
 import com.booxsync.data.calibre.TlsPinning
 import com.booxsync.data.onyx.OnyxMetadataReader
+import com.booxsync.model.BackgroundSyncWorkStatus
 import com.booxsync.model.BookSortOption
 import com.booxsync.model.BooxBook
 import com.booxsync.model.CalibreColumnInfo
@@ -95,6 +96,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     val settings: StateFlow<SyncSettings> = settingsRepository.settingsFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, SyncSettings())
+
+    val backgroundSyncStatus: StateFlow<BackgroundSyncWorkStatus> = SyncScheduler.observeWorkStatus(appContext)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, BackgroundSyncWorkStatus())
 
     private val _uiState = MutableStateFlow(MainUiState())
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
@@ -702,13 +706,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             settingsRepository.updateSettings {
                 updated.copy(
                     lastSyncTimestampMillis = it.lastSyncTimestampMillis,
-                    lastSyncSummary = it.lastSyncSummary
+                    lastSyncSummary = it.lastSyncSummary,
+                    lastSyncSource = it.lastSyncSource,
+                    lastBgRunTimestampMillis = it.lastBgRunTimestampMillis,
+                    lastBgRunStatus = it.lastBgRunStatus,
+                    lastSyncedLocalFingerprint = it.lastSyncedLocalFingerprint
                 )
             }
             SyncScheduler.applySchedule(
                 context = appContext,
-                enabled = updated.backgroundSyncEnabled,
-                intervalHours = updated.backgroundSyncIntervalHours
+                enabled = updated.backgroundSyncEnabled && updated.isServerConfigured,
+                intervalHours = updated.backgroundSyncIntervalHours,
+                onlyWhenCharging = updated.backgroundSyncOnlyWhenCharging
             )
             // Reset cover cache if server or library changed
             coverInFlight.clear()
@@ -766,6 +775,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun buildDiagnosticsText(snapshot: DiagnosticsSnapshot): String = buildString {
+        val currentSettings = settings.value
+        val bgStatus = backgroundSyncStatus.value
+        val batteryUnrestricted = SyncScheduler.isIgnoringBatteryOptimizations(appContext)
+        val notifGranted = SyncScheduler.hasNotificationPermission(appContext)
+        val df = java.text.DateFormat.getDateTimeInstance(
+            java.text.DateFormat.SHORT,
+            java.text.DateFormat.SHORT
+        )
+
         appendLine("=== Boox Calibre Sync Diagnostics ===")
         appendLine("Provider URI: ${snapshot.providerUri}")
         appendLine("Reachable: ${snapshot.providerReachable}")
@@ -777,6 +795,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         appendLine("metadata.calibre Books: ${snapshot.metadataCalibreCount}")
         if (snapshot.metadataCalibreError != null) appendLine("metadata.calibre Error: ${snapshot.metadataCalibreError}")
         appendLine("Wi-Fi Downloaded Books Tracked: ${_uiState.value.library.downloadedByBookId.size}")
+        appendLine()
+        appendLine("--- Background Sync ---")
+        appendLine("Enabled: ${currentSettings.backgroundSyncEnabled} (every ${currentSettings.backgroundSyncIntervalHours}h, chargingOnly=${currentSettings.backgroundSyncOnlyWhenCharging})")
+        appendLine("WorkManager State: ${bgStatus.stateLabel} (attempts=${bgStatus.runAttemptCount})")
+        bgStatus.nextScheduleTimeMillis?.let { nextMs ->
+            appendLine("Next Scheduled Window: ${df.format(java.util.Date(nextMs))}")
+        }
+        appendLine("Battery Optimization: ${if (batteryUnrestricted) "Unrestricted" else "Restricted"}")
+        appendLine("Notifications Permission: ${if (notifGranted) "Granted" else "Denied"}")
+        if (currentSettings.lastSyncTimestampMillis > 0L) {
+            val src = currentSettings.lastSyncSource.ifBlank { "unknown" }
+            appendLine("Last Full Sync ($src): ${df.format(java.util.Date(currentSettings.lastSyncTimestampMillis))} — ${currentSettings.lastSyncSummary}")
+        }
+        if (currentSettings.lastBgRunTimestampMillis > 0L) {
+            appendLine("Last Background Check: ${df.format(java.util.Date(currentSettings.lastBgRunTimestampMillis))} — ${currentSettings.lastBgRunStatus}")
+        }
         appendLine()
         appendLine("Sample Rows (${snapshot.sampleRows.size}):")
         snapshot.sampleRows.forEachIndexed { idx, row ->

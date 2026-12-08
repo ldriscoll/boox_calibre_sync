@@ -2,6 +2,15 @@
 
 All notable changes to **Boox Calibre Sync** are documented in this file.
 
+## [v0.1.2] - 2026-12-08
+
+### Background Sync & Battery Improvements
+- **Zero-network fast-path for background sync**: Periodic background checks now hash NeoReader's local reading state before opening any connection to Calibre, exiting immediately with zero Wi-Fi traffic when nothing has changed.
+- **Optional charging-only mode**: Added an **Only sync while charging** toggle under Background Sync for zero battery impact.
+- **More reliable scheduling & concurrency safety**: Reconciles `WorkManager` schedule on app startup without resetting the timer, uses `NetworkType.CONNECTED` (so metered Wi-Fi / hotspots work on Wi-Fi-only Boox devices), guards against overlapping manual and background syncs, and requests `POST_NOTIFICATIONS` on Android 13+.
+- **Boox App Freeze setup & background sync visibility**: Added an in-app **Background Sync Status & Boox Setup** card in Settings (with live `WorkManager` schedule, battery optimization status, **Allow Background Runs** shortcut, and Boox unfreeze steps), tagged **Last sync** with `Manual` / `Background`, and added full background sync status to the Diagnostics tab and report.
+- **Documentation**: Added Onyx Boox Go Color 7 screenshots and a **Background Sync & Onyx Boox App Freeze** guide to `README.md`.
+
 ## [v0.1.1] - 2026-12-07
 
 ### Improvements & Fixes

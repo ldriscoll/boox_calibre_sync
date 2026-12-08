@@ -123,7 +123,16 @@ data class SyncReport(
     val errorCount: Int,
     val errors: List<String> = emptyList(),
     val metadataCalibreSource: String? = null,
-    val metadataCalibreCount: Int = 0
+    val metadataCalibreCount: Int = 0,
+    val skippedNoLocalChanges: Boolean = false
+)
+
+data class BackgroundSyncWorkStatus(
+    val stateLabel: String = "Not scheduled",
+    val isScheduled: Boolean = false,
+    val isRunning: Boolean = false,
+    val nextScheduleTimeMillis: Long? = null,
+    val runAttemptCount: Int = 0
 )
 
 data class DiagnosticsSnapshot(
